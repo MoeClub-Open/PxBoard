@@ -8,6 +8,7 @@ import type { OAuthFlow } from '../components/OAuthButtons'
 import { ApiError, errorText, rpc } from '../api'
 import type { User } from '../api'
 import { loginDestination } from '../adminPath'
+import { oauthDestination } from '../nativeAuthorization'
 
 export default function OAuthComplete({ onLogin }: { onLogin: () => Promise<void> }) {
   const navigate = useNavigate()
@@ -78,7 +79,7 @@ export default function OAuthComplete({ onLogin }: { onLogin: () => Promise<void
       const redirect =
         callback.mode === 'bind'
           ? '/user/account'
-          : flow.redirectPath || completed.current?.redirectPath || '/user'
+          : oauthDestination(flow.redirectPath, completed.current.redirectPath)
       navigate(loginDestination(redirect, user), { replace: true })
     } catch (e) {
       if (e instanceof ApiError && e.code === 'mfa_required') setMfa(true)

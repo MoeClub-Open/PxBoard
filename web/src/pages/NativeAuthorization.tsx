@@ -5,9 +5,11 @@ import { errorText, rpc, useRpc } from '../api'
 import type { User } from '../api'
 import { AppearanceButton } from '../appearance'
 import { Brand } from '../components/Brand'
+import { androidReturnLink } from '../nativeAuthorization'
 
 export function NativeAuthorization({ user }: { user: User }) {
   const id = new URLSearchParams(window.location.search).get('request') || ''
+  const returnLink = androidReturnLink(window.location.search)
   const { data, error, loading } = useRpc<{ name: string; approved: boolean }>(
     id ? 'core/auth.authorizeStatus' : null,
     { id },
@@ -19,12 +21,15 @@ export function NativeAuthorization({ user }: { user: User }) {
     setBusy(true)
     try {
       await rpc('core/auth.authorizeApprove', { id })
-      setApproved(true)
     } catch (e) {
       setFailure(errorText(e))
+      return
     } finally {
       setBusy(false)
     }
+    setApproved(true)
+    // Only the user's explicit approval can trigger an automatic app switch.
+    if (returnLink) window.location.assign(returnLink)
   }
   return (
     <div className="auth-page">
@@ -35,12 +40,21 @@ export function NativeAuthorization({ user }: { user: User }) {
         <AppearanceButton />
       </header>
       <main className="auth-form">
-        {loading ? (
+        {!id ? (
+          <Alert type="error" title="缺少授权请求，请从客户端重新登录" />
+        ) : loading ? (
           <Spin />
         ) : error || failure ? (
           <Alert type="error" title={error || failure} />
         ) : approved || data?.approved ? (
-          <Alert type="success" title="授权完成，请返回客户端" />
+          <>
+            <Alert type="success" title="授权完成，请返回客户端" />
+            {returnLink && (
+              <Button type="primary" block href={returnLink} style={{ marginTop: 16 }}>
+                返回 {data?.name}
+              </Button>
+            )}
+          </>
         ) : (
           <>
             <h1>登录 {data?.name}</h1>
@@ -50,9 +64,11 @@ export function NativeAuthorization({ user }: { user: User }) {
             </Button>
           </>
         )}
-        <div className="auth-links">
-          <Link to="/user">返回用户中心</Link>
-        </div>
+        {!returnLink && (
+          <div className="auth-links">
+            <Link to="/user">返回用户中心</Link>
+          </div>
+        )}
       </main>
     </div>
   )

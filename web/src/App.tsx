@@ -18,7 +18,8 @@ import Storefront from './pages/Storefront'
 import type { AuthInfo } from './pages/Register'
 import OAuthComplete from './pages/OAuthComplete'
 import { BrowserAuthorization, NativeAuthorization } from './pages/NativeAuthorization'
-import { adminRoot } from './adminPath'
+import { adminRoot, loginDestination } from './adminPath'
+import { loginTarget } from './nativeAuthorization'
 import { AppearanceButton, AppearanceProvider } from './appearance'
 
 const PersonalPortal = lazy(() => import('./pages/PersonalPortal'))
@@ -174,7 +175,15 @@ function Workspace() {
         <BrowserAuthorization onLogin={refresh} />
       </>
     )
-  if (me && location.pathname === '/user/authorize') return <NativeAuthorization user={me} />
+  // Keep the native request URL mounted during sign-in. The portal catch-all must
+  // never replace it with /user when refresh() publishes the authenticated user.
+  if (location.pathname === '/user/authorize') {
+    return me ? (
+      <NativeAuthorization key={location.search} user={me} />
+    ) : (
+      <Auth onLogin={refresh} />
+    )
+  }
   if (!me)
     return (
       <Routes>
@@ -207,6 +216,10 @@ function Workspace() {
         />
       </Routes>
     )
+  if (location.pathname === '/login' || location.pathname === '/') {
+    const next = loginTarget(location.pathname, location.search)
+    return <Navigate to={me.needsOnboarding ? '/setup' : loginDestination(next, me)} replace />
+  }
   const admin = me.role === 'admin'
   const base = adminRoot(me)
   const adminPath = location.pathname === base || location.pathname.startsWith(base + '/')

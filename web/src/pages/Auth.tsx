@@ -1,12 +1,11 @@
 import { ChallengeNotice, HumanChallenge, useHumanChallenge } from '../components/HumanChallenge'
 import { useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { Alert, Button, Form, Input } from 'antd'
 import { ArrowLeftOutlined, LockOutlined, MailOutlined } from '@ant-design/icons'
 import { ApiError, errorText, rpc, useRpc } from '../api'
 import type { AuthInfo } from './Register'
-import type { User } from '../api'
-import { loginDestination } from '../adminPath'
+import { loginTarget, nativeRequest } from '../nativeAuthorization'
 import { AppearanceButton } from '../appearance'
 import { Brand } from '../components/Brand'
 import { OAuthButtons } from '../components/OAuthButtons'
@@ -19,15 +18,12 @@ export default function Auth({ onLogin }: { onLogin: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [mfa, setMfa] = useState(false)
-  const [query] = useSearchParams()
-  const next = query.get('redirect') || ''
-  const preferredProviderId = next.startsWith('/user/authorize?')
-    ? new URL(next, window.location.origin).searchParams.get('provider') || ''
-    : ''
+  const location = useLocation()
+  const next = loginTarget(location.pathname, location.search)
+  const preferredProviderId = nativeRequest(next)?.get('provider') || ''
   const registerPath = /^\/user(?:\/|\?|$)/.test(next)
     ? `/register?redirect=${encodeURIComponent(next)}`
     : '/register'
-  const navigate = useNavigate()
   async function submit(values: any) {
     if (
       challenge.loading ||
@@ -42,8 +38,6 @@ export default function Auth({ onLogin }: { onLogin: () => Promise<void> }) {
     try {
       await rpc('core/auth.login', { ...values, challengeToken: challenge.token })
       await onLogin()
-      const user = await rpc<User>('core/account.me')
-      navigate(user.needsOnboarding ? '/setup' : loginDestination(next, user), { replace: true })
     } catch (e) {
       if (e instanceof ApiError && e.code === 'mfa_required') setMfa(true)
       setError(errorText(e))

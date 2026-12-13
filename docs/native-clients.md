@@ -28,6 +28,8 @@
 
 `core/auth.authorizeStatus` 为浏览器确认页提供客户端名称和批准状态，`core/auth.authorizeApprove` 由已登录的浏览器会话完成批准。
 
+Android 版 XBClient 还会追加 `client=xbclient-android`。密码、第三方登录和注册完成后，网页保留原来的 `/user/authorize` 请求和提供方。用户点击允许后，网页会打开固定链接 `xbclient://authorize/complete?request=<申请编号>`，并保留手动返回按钮。链接只用于唤起发起请求的客户端，登录结果仍通过原申请的校验串兑换。桌面和旧客户端继续轮询，不触发 Android 跳转。
+
 ## 客户端配置与业务聚合
 
 客户端启动或刷新时，使用 `POST /rpc/v1/$batch` 一次合并读取：
