@@ -32,7 +32,10 @@ func TestCoreDevelopmentSeriesSupportsLegacyPlugins(t *testing.T) {
 	if err := checkCoreVersion(plugin.Manifest{MinCoreVersion: "1!0.0.1"}); err != nil {
 		t.Fatalf("current development series should be compatible: %v", err)
 	}
-	if err := checkCoreVersion(plugin.Manifest{MinCoreVersion: "1!0.0.2"}); err == nil {
+	if err := checkCoreVersion(plugin.Manifest{MinCoreVersion: "1!0.0.2"}); err != nil {
+		t.Fatalf("current core requirement should be accepted: %v", err)
+	}
+	if err := checkCoreVersion(plugin.Manifest{MinCoreVersion: "1!0.0.3"}); err == nil {
 		t.Fatal("future core requirement must not be accepted")
 	}
 }

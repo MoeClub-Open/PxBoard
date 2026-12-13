@@ -221,7 +221,7 @@ docker compose up -d --build
 
 停用和卸载插件保留业务数据，切换使用模式也保留数据。卸载不等于清空记录；重新安装同一插件可以继续读取原有数据。数据库、迁移快照、邮件配置和支付配置都应按敏感数据保存。
 
-升级前按需备份数据，先更新主程序及界面，再按插件中心的版本和依赖要求升级相关插件。主项目和官方开发插件统一为 `0.0.1`；已有旧版本需要先升级主项目到新序列的 `0.0.1` 才能正常识别插件更新，同版本新发布批次仍会显示为可更新。模式安装中断后可以在模式配置页重试；已完成安装的文件和业务数据不会因重试被清空。
+升级前按需备份数据，先更新主程序及界面，再按插件中心的版本和依赖要求升级相关插件。主项目当前为 `0.0.2`，官方插件独立发布。旧版本需要先升级到从 `0.0.1` 开始的新序列，才能正常识别插件更新，同版本新发布批次仍会显示为可更新。模式安装中断后可以在模式配置页重试；已完成安装的文件和业务数据不会因重试被清空。
 
 ### 拆分旧插件数据
 
@@ -265,7 +265,7 @@ machine_id = 1
 
 NodeRS 通过 `POST /rpc/v1/nodes/server.*` 与 `Authorization: Bearer <machineKey>` 同面板通信。流量批次持久保存在 NodeRS 工作目录，网络失败后用同一批次重试；迁移或移动节点时一并保留该目录。完整的 NodeRS 安装、证书、协议和维护说明见所使用 NodeRS 仓库的 `docs/zh/pxboard.md`。
 
-NodeRS 统一使用原仓库的 [v0.1.49 或更新版本](https://github.com/MoeclubM/NodeRS/releases)，同一安装包支持 Xboard、PxBoard 与认证后的配置迁移；配合当前 `0.0.1` 核心与节点插件使用。此前安装组织适配版的节点，按 [发布源切换说明](https://github.com/MoeclubM/NodeRS/blob/main/docs/zh/install.md#从组织适配版升级) 完成一次升级。管理员入口、源 Xboard 桥接与回退操作见 [NodeRS 配置管理](../../PxBoard-Plugins/docs/noders-management.md)。
+NodeRS 统一使用原仓库的 [v0.1.49 或更新版本](https://github.com/MoeclubM/NodeRS/releases)，同一安装包支持 Xboard、PxBoard 与认证后的配置迁移；配合当前 `0.0.2` 核心与节点插件使用。此前安装组织适配版的节点，按 [发布源切换说明](https://github.com/MoeclubM/NodeRS/blob/main/docs/zh/install.md#从组织适配版升级) 完成一次升级。管理员入口、源 Xboard 桥接与回退操作见 [NodeRS 配置管理](../../PxBoard-Plugins/docs/noders-management.md)。
 
 ### 状态数据
 

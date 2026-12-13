@@ -1,7 +1,7 @@
 package plugin
 
 const APIVersion = "1.0"
-const CoreVersion = "0.0.1"
+const CoreVersion = "0.0.2"
 const CoreVersionEpoch = 1
 
 type Manifest struct {

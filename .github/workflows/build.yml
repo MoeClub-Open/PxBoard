@@ -22,6 +22,8 @@ jobs:
         run: go build ./...
       - name: Verify native authorization and one-time exchange
         run: go test ./internal/server -run '^TestNativeAuthorization$' -count=1
+      - name: Check core and plugin version compatibility
+        run: go test ./internal/plugins -run '^Test(VersionEpochComparison|CoreDevelopmentSeriesSupportsLegacyPlugins)$' -count=1
       - uses: pnpm/action-setup@v6
         with:
           version: 10
@@ -40,3 +42,57 @@ jobs:
         with:
           name: pxboard-web
           path: web/dist/
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: pxboard-web
+          path: web/dist
+      - name: Package the tested web bundle with each platform binary
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          test -n "$ver"
+          grep -Fx "const CoreVersion = \"$ver\"" pkg/plugin/types.go
+          test "$(jq -r .version web/package.json)" = "$ver"
+          test -s "docs/releases/$GITHUB_REF_NAME.md"
+          test -s web/dist/index.html
+          mkdir -p dist
+          # Use the same archive layout as 0.0.1. Keep the web root relative to the executable.
+          for target in linux-amd64 linux-arm64 windows-amd64; do
+            bin=pxboard
+            if [[ "$target" == windows-* ]]; then bin=pxboard.exe; fi
+            GOOS="${target%-*}" GOARCH="${target#*-}" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$bin" ./cmd/pxboard
+            test -s "$bin"
+            archive="dist/pxboard-$GITHUB_REF_NAME-$target"
+            if [[ "$target" == windows-* ]]; then
+              zip -qr "$archive.zip" "$bin" LICENSE README.md docs web/dist
+              unzip -tq "$archive.zip"
+            else
+              tar -czf "$archive.tar.gz" "$bin" LICENSE README.md docs web/dist
+              tar -tzf "$archive.tar.gz" > /dev/null
+            fi
+          done
+      - name: Publish the three packages with handwritten notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets=(dist/*.tar.gz dist/*.zip)
+          test "${#assets[@]}" -eq 3
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+            --title "PxBoard ${GITHUB_REF_NAME#v} 开发版" \
+            --notes-file "docs/releases/$GITHUB_REF_NAME.md" "${assets[@]}"

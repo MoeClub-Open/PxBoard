@@ -1,6 +1,6 @@
 # API
 
-本文对应当前 `0.0.1` 开发构建，插件接口版本 `1.0`，统一接口版本 `rpcVersion: 1.0`。管理后台、用户前台、原生客户端（XBClient）与节点服务（NodeRS）共用同一套 HTTP JSON-RPC 契约：
+本文对应当前 `0.0.2` 开发构建，插件接口版本 `1.0`，统一接口版本 `rpcVersion: 1.0`。管理后台、用户前台、原生客户端（XBClient）与节点服务（NodeRS）共用同一套 HTTP JSON-RPC 契约：
 
 - 单次调用：`POST /rpc/v1/{service}/{method}`，请求体为 JSON 对象（无参数时可发 `{}`）。
 - 批量调用：`POST /rpc/v1/$batch`，请求体为 `{"calls":[{"key":"...","service":"...","method":"...","input":{}}]}`（单批 1–32 项，只读过程并发执行，写过程顺序执行），返回 `{"data":{"<key>":{"status":200,"data":...}}}`。
