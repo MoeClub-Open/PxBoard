@@ -47,7 +47,14 @@ func main() {
 - `publicRouteTarget` 指向插件已在 `publicPaths` 声明的公开目标。插件在自己的 `public_routes` 集合保存 `id`、`enabled`、`path` 和 `baseUrls`；例如目标 `/download`、路径 `/files` 会把 `/files/{value}` 转入插件 `/download/{value}`。地址可包含多个域名和路径前缀。核心检查保留路径、后台路径和其他路由的占用，转发保留查询参数与请求头。停用插件关闭转发；仍启用的路由配置保留占用，释放路径应关闭该配置。
 - `importRules` 每条包含 `collection`，可声明 `required`、`unique` 字段数组，以及引用核心用户的 `userField`。导入插件通过 `requiredImportRules` 声明目标插件及其必须提供规则的集合。规则在实际提交事务内重新检查，不依赖预览时的旧状态。
 - 资源设置 `paginated: true` 时，前端以 `limit`、`offset`、`q` 读取 `{items,total}`。插件负责限定查询范围及可搜索字段；普通用户的所有权筛选必须在分页前完成。导出按钮明确导出当前页。
-- 官方业务资源可以设置 `renderer`，由主项目 `web/src/official/` 中的本地界面注册实现。第三方插件仍可使用通用资源和字段，不在线执行远程界面代码。
+- 官方业务资源由主项目 `web/src/official/` 根据插件 ID 与 `renderer` 或字段类型共同选择本地界面。第三方插件的同名声明不会激活官方编辑器。插件仍负责定义字段、角色、业务校验和返回数据的可见范围。前端不会在线执行插件脚本。
+
+| 插件 | 本地界面职责 |
+| --- | --- |
+| `nodes` | `renderer: nodes` 合并节点展示列，`nodeEndpoints` 和 `fluxChannels` 编辑地址和通道。备注只供管理端使用，插件在生成订阅与客户端响应时排除备注。 |
+| `notifications` | `mail-templates` 和 `mail-campaigns` 按需打开模板与批量通知编辑器。 |
+| `commerce` | `periods` 编辑套餐周期，`discount` 根据优惠类型切换金额或百分比。 |
+| `branding` | `siteRoutes` 与 `siteFeatures` 编辑公开首页的线路与功能介绍。 |
 
 SDK 的 `Get(collection,id)` 只读取一条记录，`Query` 支持分页、等值、`in` 及 `gt/gte/lt/lte` 范围过滤，`UsersByID` / `UsersByEmail` 只读取相关用户。`searchUserField` 指定记录关联用户的字段，让搜索同时匹配该用户的邮箱和姓名，需要 `users:read` 权限，仍与原记录范围筛选共同生效。用户选择框可声明 `optionsSearch: true`，用 `q` 搜索，并通过 `id` 保留当前选择。通用业务查询不应先读取全部用户或记录再筛选。
 

@@ -1,20 +1,20 @@
+import { submitFields } from '../components/formSubmit'
+import { SetupSteps } from '../components/SetupSteps'
+import {
+  Button,
+  Input,
+  Spinner,
+  Switch,
+  Badge,
+  Field,
+  MessageBar,
+  MessageBarBody,
+  Textarea,
+} from '@fluentui/react-components'
+import { CopyText } from '../components/CopyText'
+import { useFeedback } from '../components/useFeedback'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import {
-  Alert,
-  App,
-  Button,
-  Collapse,
-  Form,
-  Input,
-  Result,
-  Space,
-  Spin,
-  Steps,
-  Switch,
-  Tag,
-  Typography,
-} from 'antd'
 import { errorText, rpc } from '../api'
 import type { Plugin, Row, User } from '../api'
 import { adminRoot } from '../adminPath'
@@ -24,8 +24,7 @@ import { availablePeriods } from '../planPeriods'
 
 type Check = { key: string; label: string; ready: boolean; error?: string; path: string }
 export default function OnboardingSite({ onReady }: { onReady: () => Promise<void> }) {
-  const [form] = Form.useForm()
-  const { message } = App.useApp()
+  const { notify } = useFeedback()
   const [step, setStep] = useState(1)
   const [settings, setSettings] = useState<Row>()
   const [draft, setDraft] = useState<Row>()
@@ -49,7 +48,7 @@ export default function OnboardingSite({ onReady }: { onReady: () => Promise<voi
         if (!active) return
         setSettings(core)
         setPlugins(installed)
-        form.setFieldsValue({
+        setDraft({
           ...brands[0],
           name: brands[0]?.name || core.name || 'PxBoard',
           publicUrl: core.publicUrl || window.location.origin,
@@ -66,7 +65,7 @@ export default function OnboardingSite({ onReady }: { onReady: () => Promise<voi
     return () => {
       active = false
     }
-  }, [form])
+  }, [])
   async function readiness() {
     const definitions = [
       {
@@ -122,7 +121,13 @@ export default function OnboardingSite({ onReady }: { onReady: () => Promise<voi
     )
   }
   async function save(values: Row) {
-    values = { ...form.getFieldsValue(true), ...values }
+    values = {
+      ...draft,
+      ...values,
+      registrationEnabled: !!values.registrationEnabled,
+      indexingEnabled:
+        settings?.mode === 'business' ? !!values.indexingEnabled : draft?.indexingEnabled,
+    }
     setBusy(true)
     setError('')
     try {
@@ -179,26 +184,21 @@ export default function OnboardingSite({ onReady }: { onReady: () => Promise<voi
           <AppearanceButton />
         </header>
         <main className="onboarding-card">
-          <Result
-            status="success"
-            title="基础设置已完成"
-            extra={
-              <Space>
-                <Button type="primary" onClick={() => enter('/user')}>
-                  进入用户前台
-                </Button>
-                <Button onClick={() => enter(complete.adminPath)}>继续配置服务</Button>
-                {settings?.mode === 'business' && (
-                  <Button href={complete.publicUrl + '/'} target="_blank">
-                    查看首页
-                  </Button>
-                )}
-              </Space>
-            }
-          />
+          <h1>基础设置已完成</h1>
+          <div className="row-commands">
+            <Button appearance="primary" onClick={() => enter('/user')}>
+              进入用户前台
+            </Button>
+            <Button onClick={() => enter(complete.adminPath)}>继续配置服务</Button>
+            {settings?.mode === 'business' && (
+              <Button as="a" href={complete.publicUrl + '/'} target="_blank">
+                查看首页
+              </Button>
+            )}
+          </div>
           <div className="onboarding-admin-url">
             管理地址：
-            <Typography.Text copyable>{complete.publicUrl + complete.adminPath}</Typography.Text>
+            <CopyText value={complete.publicUrl + complete.adminPath} />
           </div>
         </main>
       </div>
@@ -213,101 +213,92 @@ export default function OnboardingSite({ onReady }: { onReady: () => Promise<voi
         <div className="page-heading">
           <h1>配置站点</h1>
         </div>
-        <Steps
-          size="small"
-          progressDot
-          current={step}
-          items={[{ title: '功能安装' }, { title: '站点信息' }, { title: '服务配置' }]}
-          className="setup-steps"
-        />
-        {error && <Alert type="error" showIcon title={error} className="page-notice" />}
+        <SetupSteps step={step} />
+        {error && (
+          <MessageBar intent="error" className="page-notice">
+            <MessageBarBody>{error}</MessageBarBody>
+          </MessageBar>
+        )}
         {!settings ? (
-          <Spin />
+          <Spinner />
         ) : step === 1 ? (
-          <Form form={form} layout="vertical" requiredMark={false} onFinish={save} disabled={busy}>
-            <Form.Item
-              name="name"
-              label="站点名称"
-              rules={[{ required: true, message: '请输入站点名称' }]}
-            >
-              <Input />
-            </Form.Item>
-            <Form.Item
-              name="publicUrl"
-              label="公开访问地址"
-              rules={[{ required: true, type: 'url', message: '请输入完整的站点地址' }]}
-            >
-              <Input placeholder="https://panel.example.com" />
-            </Form.Item>
+          <form className="editor-form" onSubmit={submitFields(save)}>
+            <Field label="站点名称" required>
+              <Input name="name" defaultValue={draft?.name ?? ''} required />
+            </Field>
+            <Field label="公开访问地址" required>
+              <Input
+                type="url"
+                name="publicUrl"
+                defaultValue={draft?.publicUrl ?? ''}
+                required
+                placeholder="https://panel.example.com"
+              />
+            </Field>
             {settings.mode === 'business' && (
               <>
-                <Form.Item
-                  name="adminPath"
-                  label="后台入口路径"
-                  rules={[
-                    {
-                      required: true,
-                      pattern: /^\/[a-zA-Z0-9_-]{3,64}$/,
-                      message: '请输入单级路径，例如 /manage',
-                    },
-                  ]}
-                >
-                  <Input autoComplete="off" />
-                </Form.Item>
+                <Field label="后台入口路径" required>
+                  <Input
+                    name="adminPath"
+                    defaultValue={draft?.adminPath ?? ''}
+                    pattern={'/[a-zA-Z0-9_\\-]{3,64}'}
+                    title="请输入单级路径，例如 /manage"
+                    required
+                    autoComplete="off"
+                  />
+                </Field>
                 {has('branding') && (
                   <>
-                    <Form.Item name="heading" label="首页标题">
-                      <Input />
-                    </Form.Item>
-                    <Form.Item name="introduction" label="品牌介绍">
-                      <Input.TextArea rows={3} />
-                    </Form.Item>
-                    <Collapse
-                      ghost
-                      items={[
-                        {
-                          key: 'seo',
-                          label: '搜索与分享设置',
-                          forceRender: true,
-                          children: (
-                            <>
-                              {' '}
-                              <Form.Item name="seoTitle" label="搜索与分享标题">
-                                <Input />
-                              </Form.Item>
-                              <Form.Item name="description" label="搜索与分享摘要">
-                                <Input.TextArea rows={2} />
-                              </Form.Item>
-                              <Form.Item
-                                name="indexingEnabled"
-                                label="允许搜索引擎收录首页"
-                                valuePropName="checked"
-                              >
-                                <Switch />
-                              </Form.Item>
-                            </>
-                          ),
-                        },
-                      ]}
-                    />
+                    <Field label="首页标题">
+                      <Input name="heading" defaultValue={draft?.heading ?? ''} />
+                    </Field>
+                    <Field label="品牌介绍">
+                      <Textarea
+                        name="introduction"
+                        defaultValue={draft?.introduction ?? ''}
+                        rows={3}
+                      />
+                    </Field>
+                    <details>
+                      <summary>搜索与分享设置</summary>
+                      <div className="dialog-fields">
+                        <Field label="搜索与分享标题">
+                          <Input name="seoTitle" defaultValue={draft?.seoTitle ?? ''} />
+                        </Field>
+                        <Field label="搜索与分享摘要">
+                          <Textarea
+                            name="description"
+                            defaultValue={draft?.description ?? ''}
+                            rows={2}
+                          />
+                        </Field>
+                        <Switch
+                          label="允许搜索引擎收录首页"
+                          name="indexingEnabled"
+                          defaultChecked={!!draft?.indexingEnabled}
+                        />
+                      </div>
+                    </details>
                   </>
                 )}
               </>
             )}
             {has('registration') && (
-              <Form.Item name="registrationEnabled" label="开放新用户注册" valuePropName="checked">
-                <Switch />
-              </Form.Item>
+              <Switch
+                label="开放新用户注册"
+                name="registrationEnabled"
+                defaultChecked={!!draft?.registrationEnabled}
+              />
             )}
-            <Button type="primary" htmlType="submit" loading={busy}>
+            <Button appearance="primary" type="submit" disabled={busy}>
               保存并继续
             </Button>
-          </Form>
+          </form>
         ) : (
           <>
             <div className="table-toolbar">
               <h2>服务配置</h2>
-              <Button onClick={() => void readiness().catch((e) => message.error(errorText(e)))}>
+              <Button onClick={() => void readiness().catch((e) => notify('error', errorText(e)))}>
                 重新检查
               </Button>
             </div>
@@ -315,26 +306,26 @@ export default function OnboardingSite({ onReady }: { onReady: () => Promise<voi
               {checks.map((item) => (
                 <div className="data-row" key={item.key}>
                   <div className="data-row-copy">
-                    <Space size={8}>
+                    <div className="row-commands">
                       <strong>{item.label}</strong>
-                      <Tag color={item.ready ? 'success' : 'default'}>
+                      <Badge appearance="tint" color={item.ready ? 'success' : 'subtle'}>
                         {item.ready ? '已配置' : '待配置'}
-                      </Tag>
-                    </Space>
+                      </Badge>
+                    </div>
                     {item.error && <small className="danger">{item.error}</small>}
                   </div>
-                  <Button size="small" href={item.path} target="_blank">
+                  <Button size="small" as="a" href={item.path} target="_blank">
                     配置
                   </Button>
                 </div>
               ))}
             </div>
-            <Space>
+            <div className="row-commands">
               <Button onClick={() => setStep(1)}>返回修改</Button>
-              <Button type="primary" loading={busy} onClick={() => void finish()}>
+              <Button appearance="primary" disabled={busy} onClick={() => void finish()}>
                 完成初始化
               </Button>
-            </Space>
+            </div>
           </>
         )}
       </main>

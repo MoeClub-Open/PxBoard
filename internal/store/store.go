@@ -85,23 +85,25 @@ func (s *Store) Set(key, value string) error {
 	_, err := s.DB.Exec("INSERT INTO settings(key,value)VALUES(?,?) ON CONFLICT(key)DO UPDATE SET value=excluded.value", key, value)
 	return err
 }
-func (s *Store) List(namespace, collection string) ([]plugin.Record, error) {
+func (s *Store) List(namespace, collection string) ([]json.RawMessage, error) {
 	rows, err := s.DB.Query("SELECT data FROM documents WHERE namespace=? AND collection=? ORDER BY updated_at DESC,id", namespace, collection)
 	if err != nil {
 		return nil, err
 	}
+	return ReadDocuments(rows)
+}
+
+// ReadDocuments owns rows. Stored JSON is already serialized, so forwarding it
+// directly avoids a map per document and preserves integers above 2^53.
+func ReadDocuments(rows *sql.Rows) ([]json.RawMessage, error) {
 	defer rows.Close()
-	out := []plugin.Record{}
+	out := []json.RawMessage{}
 	for rows.Next() {
-		var raw string
-		if err = rows.Scan(&raw); err != nil {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		var r plugin.Record
-		if err = json.Unmarshal([]byte(raw), &r); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
+		out = append(out, raw)
 	}
 	return out, rows.Err()
 }

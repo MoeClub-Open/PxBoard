@@ -1,11 +1,19 @@
+import { CopyText } from '../components/CopyText'
+import { useFeedback } from '../components/useFeedback'
 import { useCurrency } from '../currency'
 import { useState } from 'react'
-import { Alert, App, Button, Card, Empty, Input, Space, Table, Tabs, Tag, Typography } from 'antd'
-import { CopyOutlined, ReloadOutlined } from '@ant-design/icons'
+import { Badge, Button, Field, Input, type BadgeProps } from '@fluentui/react-components'
+import { Copy20Regular } from '@fluentui/react-icons'
+import {
+  ResourceBar,
+  ResourceList,
+  ResourceTabs,
+  type ListColumn,
+} from '../components/ResourceList'
 import { absoluteURL, errorText, rpc, useRpc } from '../api'
 import type { Row } from '../api'
 import { useSession } from '../context'
-import { date } from './PortalCommerce'
+import { date } from './portalData'
 import AffiliateWithdrawal from './AffiliateWithdrawal'
 import type { Method } from './AffiliateWithdrawal'
 
@@ -19,149 +27,211 @@ type Summary = {
   commissionMode: 'firstPurchase' | 'recurring'
   referralPath: string
 }
-const commissionStates: Record<string, [string, string]> = {
+const commissionStates: Record<string, [string, BadgeProps['color']]> = {
   pending: ['冻结中', 'warning'],
   available: ['可结算', 'success'],
-  reversed: ['已撤回', 'default'],
-  historical: ['历史记录', 'default'],
+  reversed: ['已撤回', 'subtle'],
+  historical: ['历史记录', 'subtle'],
 }
 function CommissionStatus({ value }: { value: string }) {
   const status = commissionStates[value]
-  return <Tag color={status?.[1]}>{status?.[0] || value}</Tag>
+  return (
+    <Badge appearance="tint" color={status?.[1]}>
+      {status?.[0] || value}
+    </Badge>
+  )
 }
 function WithdrawalStatus({ row }: { row: Row }) {
-  const states: Record<string, [string, string]> = {
+  const states: Record<string, [string, BadgeProps['color']]> = {
     pending: row.method === 'wallet' ? ['待转入', 'warning'] : ['待审核', 'warning'],
-    approving: ['转入中', 'processing'],
-    approved: row.method === 'wallet' ? ['已入余额', 'success'] : ['待打款', 'processing'],
+    approving: ['转入中', 'brand'],
+    approved: row.method === 'wallet' ? ['已入余额', 'success'] : ['待打款', 'brand'],
     paid: ['已打款', 'success'],
-    rejected: ['已拒绝', 'default'],
-    canceled: ['已撤回', 'default'],
+    rejected: ['已拒绝', 'subtle'],
+    canceled: ['已撤回', 'subtle'],
   }
   const state = states[row.status]
-  return <Tag color={state?.[1]}>{state?.[0] || row.status}</Tag>
+  return (
+    <Badge appearance="tint" color={state?.[1]}>
+      {state?.[0] || row.status}
+    </Badge>
+  )
 }
 export default function PortalReferrals() {
   const { money } = useCurrency()
-  const { me, plugins } = useSession()
-  const { message, modal } = App.useApp()
-  const enabled = plugins.some((plugin) => plugin.id === 'affiliate' && plugin.enabled)
-  const summary = useRpc<Summary>(enabled ? 'affiliate/summary.get' : null, undefined, 15)
-  const commissions = useRpc<Row[]>(
-    enabled ? 'affiliate/commissions.list' : null,
+  const { me } = useSession()
+  const { notify, prompt } = useFeedback()
+  const [tab, setTab] = useState('commissions')
+  const summary = useRpc<Summary>('affiliate/summary.get', undefined, 15)
+  // Only poll the visible ledger. The request key isolates the two record types.
+  const commissions = tab === 'commissions'
+  const records = useRpc<Row[]>(
+    commissions ? 'affiliate/commissions.list' : 'affiliate/withdrawals.list',
     { mine: true },
     15,
   )
-  const withdrawals = useRpc<Row[]>(
-    enabled ? 'affiliate/withdrawals.list' : null,
-    { mine: true },
-    15,
-  )
+  const rows = (records.data ?? []).filter((row) => row.userId === me.id)
   const [method, setMethod] = useState<Method>()
-  const [canceling, setCanceling] = useState('')
+  const [processing, setProcessing] = useState(false)
   const available = Number(summary.data?.availableAmount || 0)
   const referralURL = absoluteURL(
     summary.data?.referralPath || `/register?ref=${encodeURIComponent(me.id)}`,
   )
-  const commissionRows = (commissions.data || []).filter((row) => row.userId === me.id)
-  const withdrawalRows = (withdrawals.data || []).filter((row) => row.userId === me.id)
   function refresh() {
     summary.reload()
-    commissions.reload()
-    withdrawals.reload()
+    records.reload()
   }
   async function cancel(row: Row) {
-    setCanceling(String(row.id))
+    setProcessing(true)
     try {
       await rpc('affiliate/withdrawals.cancel', { id: row.id })
       refresh()
-      message.success('申请已撤回')
+      notify('success', '申请已撤回')
     } catch (e) {
-      message.error(errorText(e))
+      notify('error', errorText(e))
       throw e
     } finally {
-      setCanceling('')
+      setProcessing(false)
     }
   }
   async function transfer(row: Row) {
-    setCanceling(String(row.id))
+    setProcessing(true)
     try {
       const result = await rpc<Row>('affiliate/withdrawals.transfer', { id: row.id })
       refresh()
-      if (result.status === 'approved') message.success('已转入余额')
-      else message.info('正在转入余额，请稍后查看')
+      if (result.status === 'approved') notify('success', '已转入余额')
+      else notify('info', '正在转入余额，请稍后查看')
     } catch (e) {
-      message.error(errorText(e))
+      notify('error', errorText(e))
     } finally {
-      setCanceling('')
+      setProcessing(false)
     }
   }
-  if (!enabled)
-    return (
-      <div className="surface-empty">
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="推广暂不可用" />
-      </div>
-    )
+  const columns: ListColumn[] = commissions
+    ? [
+        {
+          key: 'orderId',
+          label: '订单',
+          render: (row) => (row.orderId ? <CopyText value={row.orderId} /> : '—'),
+        },
+        { key: 'amount', label: '佣金', render: (row) => money(row.amount) },
+        { key: 'status', label: '状态', render: (row) => <CommissionStatus value={row.status} /> },
+        {
+          key: 'availableAt',
+          label: '可用时间',
+          render: (row) => (row.availableAt ? date(row.availableAt) : '—'),
+        },
+        {
+          key: 'createdAt',
+          label: '产生时间',
+          render: (row) => (row.createdAt ? date(row.createdAt) : '—'),
+        },
+      ]
+    : [
+        { key: 'amount', label: '金额', render: (row) => money(row.amount) },
+        {
+          key: 'method',
+          label: '方式',
+          render: (row) => (row.method === 'cash' ? '现金提现' : '转入余额'),
+        },
+        { key: 'status', label: '状态', render: (row) => <WithdrawalStatus row={row} /> },
+        { key: 'payoutAccount', label: '收款账户', render: (row) => row.payoutAccount || '—' },
+        { key: 'createdAt', label: '提交时间', render: (row) => date(row.createdAt) },
+        {
+          key: 'reference',
+          label: '流水号',
+          render: (row) => (row.reference ? <CopyText value={row.reference} /> : '—'),
+        },
+      ]
+  if (!commissions && rows.some((row) => row.status === 'pending')) {
+    columns.push({
+      key: 'actions',
+      label: '操作',
+      render: (row) => {
+        if (row.status !== 'pending') return null
+        if (row.method === 'wallet')
+          return (
+            <Button size="small" disabled={processing} onClick={() => transfer(row)}>
+              转入余额
+            </Button>
+          )
+        if (row.method === 'cash')
+          return (
+            <Button
+              size="small"
+              disabled={processing}
+              onClick={() =>
+                prompt({
+                  title: '撤回这笔提现申请？',
+                  accept: '撤回申请',
+                  cancel: '返回',
+                  run: () => cancel(row),
+                })
+              }
+            >
+              撤回
+            </Button>
+          )
+        return null
+      },
+    })
+  }
   return (
     <>
-      <div className="page-heading">
-        <h1>推广返佣</h1>
-        <Space wrap>
-          <Button disabled={available < 1 || summary.loading} onClick={() => setMethod('wallet')}>
-            转入余额
-          </Button>
-          <Button
-            type="primary"
-            disabled={available < 100 || summary.loading}
-            onClick={() => setMethod('cash')}
-          >
-            申请提现
-          </Button>
-          <Button icon={<ReloadOutlined />} onClick={refresh}>
-            刷新
-          </Button>
-        </Space>
-      </div>
-      {summary.error && (
-        <Alert
-          type="error"
-          title={summary.error}
-          action={<Button onClick={summary.reload}>重试</Button>}
-          className="portal-notice"
-        />
-      )}
-      <Card
-        size="small"
-        title="推广链接"
-        extra={
+      <ResourceBar
+        title="推广返佣"
+        refresh={refresh}
+        error={summary.error || records.error}
+        actions={
+          <>
+            <Button disabled={available < 1 || summary.loading} onClick={() => setMethod('wallet')}>
+              转入余额
+            </Button>
+            <Button
+              appearance="primary"
+              disabled={available < 100 || summary.loading}
+              onClick={() => setMethod('cash')}
+            >
+              申请提现
+            </Button>
+          </>
+        }
+      />
+      <Field
+        className="page-notice"
+        label="推广链接"
+        hint={
           summary.data && (
-            <Space size={8} wrap>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                返佣 {summary.data.commissionPercent}% · 冻结 {summary.data.commissionHoldDays} 天
-              </Typography.Text>
-              <Tag style={{ marginInlineEnd: 0 }}>
-                {summary.data.commissionMode === 'firstPurchase' ? '首单返佣' : '持续返佣'}
-              </Tag>
-            </Space>
+            <>
+              {summary.data.commissionMode === 'firstPurchase' ? '首单返佣' : '持续返佣'}{' '}
+              {summary.data.commissionPercent}% · 冻结 {summary.data.commissionHoldDays} 天
+            </>
           )
         }
-        className="section-card"
       >
-        <Space.Compact style={{ width: '100%' }}>
-          <Input id="affiliate-link" value={referralURL} readOnly />
-          <Button
-            icon={<CopyOutlined />}
-            onClick={() =>
-              navigator.clipboard
-                .writeText(referralURL)
-                .then(() => message.success('链接已复制'))
-                .catch(() => message.error('复制失败，请手动复制链接'))
-            }
-          >
-            复制链接
-          </Button>
-        </Space.Compact>
-      </Card>
+        <Input
+          id="affiliate-link"
+          value={referralURL}
+          readOnly
+          contentAfter={
+            <Button
+              appearance="transparent"
+              size="small"
+              icon={<Copy20Regular />}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(referralURL)
+                  notify('success', '链接已复制')
+                } catch {
+                  notify('error', '复制失败，请手动复制链接')
+                }
+              }}
+            >
+              复制链接
+            </Button>
+          }
+        />
+      </Field>
       <div className="metric-strip">
         <div>
           <span>可用佣金</span>
@@ -182,144 +252,24 @@ export default function PortalReferrals() {
           </strong>
         </div>
       </div>
-      <Tabs
-        items={[
-          {
-            key: 'commissions',
-            label: '佣金记录',
-            children: (
-              <>
-                {commissions.error && (
-                  <Alert
-                    type="error"
-                    title={commissions.error}
-                    action={<Button onClick={commissions.reload}>重试</Button>}
-                    className="portal-notice"
-                  />
-                )}
-                <Table<Row>
-                  rowKey="id"
-                  size="small"
-                  dataSource={commissionRows}
-                  loading={commissions.loading}
-                  pagination={{ pageSize: 10 }}
-                  scroll={{ x: 650 }}
-                  locale={{
-                    emptyText: (
-                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂时没有返佣记录" />
-                    ),
-                  }}
-                  columns={[
-                    {
-                      title: '订单',
-                      dataIndex: 'orderId',
-                      render: (value) =>
-                        value ? <Typography.Text copyable>{value}</Typography.Text> : '—',
-                    },
-                    { title: '佣金', dataIndex: 'amount', render: (value) => money(value) },
-                    {
-                      title: '状态',
-                      dataIndex: 'status',
-                      render: (value) => <CommissionStatus value={value} />,
-                    },
-                    {
-                      title: '可用时间',
-                      dataIndex: 'availableAt',
-                      render: (value) => (value ? date(value) : '—'),
-                    },
-                    {
-                      title: '产生时间',
-                      dataIndex: 'createdAt',
-                      render: (value) => (value ? date(value) : '—'),
-                    },
-                  ]}
-                />
-              </>
-            ),
-          },
-          {
-            key: 'withdrawals',
-            label: '结算记录',
-            children: (
-              <>
-                {withdrawals.error && (
-                  <Alert
-                    type="error"
-                    title={withdrawals.error}
-                    action={<Button onClick={withdrawals.reload}>重试</Button>}
-                    className="portal-notice"
-                  />
-                )}
-                <Table<Row>
-                  rowKey="id"
-                  size="small"
-                  dataSource={withdrawalRows}
-                  loading={withdrawals.loading}
-                  pagination={{ pageSize: 10 }}
-                  scroll={{ x: 760 }}
-                  locale={{
-                    emptyText: (
-                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有结算记录" />
-                    ),
-                  }}
-                  columns={[
-                    { title: '金额', dataIndex: 'amount', render: (value) => money(value) },
-                    {
-                      title: '方式',
-                      dataIndex: 'method',
-                      render: (value) => (value === 'cash' ? '现金提现' : '转入余额'),
-                    },
-                    { title: '状态', render: (_, row) => <WithdrawalStatus row={row} /> },
-                    {
-                      title: '收款账户',
-                      dataIndex: 'payoutAccount',
-                      render: (value) => value || '—',
-                      ellipsis: true,
-                    },
-                    { title: '提交时间', dataIndex: 'createdAt', render: date },
-                    {
-                      title: '流水号',
-                      dataIndex: 'reference',
-                      render: (value) =>
-                        value ? <Typography.Text copyable>{value}</Typography.Text> : '—',
-                    },
-                    {
-                      title: '操作',
-                      width: 85,
-                      render: (_, row) =>
-                        row.method === 'wallet' && row.status === 'pending' ? (
-                          <Button
-                            size="small"
-                            loading={canceling === row.id}
-                            onClick={() => void transfer(row)}
-                          >
-                            转入余额
-                          </Button>
-                        ) : row.method === 'cash' && row.status === 'pending' ? (
-                          <Button
-                            size="small"
-                            loading={canceling === row.id}
-                            onClick={() =>
-                              modal.confirm({
-                                title: '撤回这笔提现申请？',
-                                okText: '撤回申请',
-                                cancelText: '返回',
-                                onOk: () => cancel(row),
-                              })
-                            }
-                          >
-                            撤回
-                          </Button>
-                        ) : (
-                          '—'
-                        ),
-                    },
-                  ]}
-                />
-              </>
-            ),
-          },
-        ]}
+      <div className="resource-bar">
+        <ResourceTabs
+          activeKey={tab}
+          onChange={setTab}
+          items={[
+            { key: 'commissions', label: '佣金记录' },
+            { key: 'withdrawals', label: '结算记录' },
+          ]}
+        />
+      </div>
+      <ResourceList
+        key={tab}
+        rows={rows}
+        columns={columns}
+        title={commissions ? '佣金记录' : '结算记录'}
+        loading={records.loading}
+        pageSize={10}
+        empty={commissions ? '暂时没有返佣记录' : '还没有结算记录'}
       />
       {method && (
         <AffiliateWithdrawal

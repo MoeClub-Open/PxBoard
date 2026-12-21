@@ -1,46 +1,32 @@
-import { useState, type ReactNode } from 'react'
-import type { Field, Resource, Row } from '../api'
-import MailTemplateEditor from '../components/MailTemplateEditor'
-import MailCampaignEditor from '../components/MailCampaignEditor'
+import { lazy, Suspense } from 'react'
+import { Spinner } from '@fluentui/react-components'
+import type { Row } from '../api'
+import type { resourceLayout } from './presentation'
 
-// Official business presentations are selected by the resource declaration.
-export function useResourcePresentation(
-  resource: Resource,
-  data: Row[],
-  pluginId: string,
-  reload: () => void,
-) {
-  const [parent, setParent] = useState<Row | null>(null)
-  const mailTemplates = resource.renderer === 'mail-templates'
-  const campaigns = resource.renderer === 'mail-campaigns'
-  return {
-    openEditor: (row?: Row) => {
-      if (!campaigns && (!mailTemplates || !row)) return false
-      setParent(row || {})
-      return true
-    },
-    rows: data,
-    searchRows: (row: Row) => [row],
-    canDelete: (_row: Row) => true,
-    cell: (_field: Field, _row: Row, content: ReactNode) => content,
-    exportRows: (rows: Row[]) => ({ rows, columns: resource.columns }),
-    overlay:
-      campaigns && parent ? (
-        <MailCampaignEditor
-          campaign={parent}
-          pluginId={pluginId}
-          endpoint={resource.endpoint}
-          onClose={() => setParent(null)}
-          onSaved={reload}
-        />
-      ) : mailTemplates && parent ? (
-        <MailTemplateEditor
-          template={parent}
-          pluginId={pluginId}
-          endpoint={resource.endpoint}
-          onClose={() => setParent(null)}
-          onSaved={reload}
-        />
-      ) : null,
-  }
+const MailTemplateEditor = lazy(() => import('../components/MailTemplateEditor'))
+const MailCampaignEditor = lazy(() => import('../components/MailCampaignEditor'))
+// Keep the initial draft stable while a paginated list polls in the background.
+const emptyDraft: Row = {}
+
+export function OfficialEditor({
+  kind,
+  row = emptyDraft,
+  ...props
+}: {
+  kind: NonNullable<ReturnType<typeof resourceLayout>['editor']>
+  row?: Row
+  pluginId: string
+  endpoint: string
+  onClose: () => void
+  onSaved: () => void
+}) {
+  return (
+    <Suspense fallback={<Spinner size="small" />}>
+      {kind === 'campaign' ? (
+        <MailCampaignEditor campaign={row} {...props} />
+      ) : (
+        <MailTemplateEditor template={row} {...props} />
+      )}
+    </Suspense>
+  )
 }

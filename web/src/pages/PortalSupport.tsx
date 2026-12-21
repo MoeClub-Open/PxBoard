@@ -1,63 +1,58 @@
+import { FieldGroup } from '../components/FieldGroup'
+import { Dismiss20Regular } from '@fluentui/react-icons'
+import { submitFields } from '../components/formSubmit'
+import { useFeedback } from '../components/useFeedback'
+import { PanelDialog } from '../components/Feedback'
 import { useState } from 'react'
 import {
-  Alert,
-  App,
+  Badge,
   Button,
-  Descriptions,
-  Drawer,
-  Empty,
-  Form,
   Input,
-  Modal,
-  Space,
-  Spin,
-  Table,
-  Tag,
-} from 'antd'
-import { ReloadOutlined } from '@ant-design/icons'
+  Link,
+  Spinner,
+  type BadgeProps,
+  Drawer,
+  DrawerBody,
+  DrawerHeader,
+  DrawerHeaderTitle,
+  Field,
+} from '@fluentui/react-components'
+import { ResourceBar, ResourceList } from '../components/ResourceList'
 import { errorText, rpc, useRpc } from '../api'
 import type { Row } from '../api'
 import { useSession } from '../context'
-import { date } from './PortalShared'
+import { date } from './portalData'
 import { TicketEditor } from '../components/TicketEditor'
 import { TicketMarkdown } from '../components/TicketMarkdown'
 import '../tickets.css'
 
 export function PortalSupport({ admin = false }: { admin?: boolean }) {
   const { me } = useSession()
-  const { message, modal } = App.useApp()
+  const { notify, prompt } = useFeedback()
   const tickets = useRpc<Row[]>('support/tickets.list', admin ? undefined : { mine: true }, 10)
   const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [uploadingCreate, setUploadingCreate] = useState(false)
   const [uploadingReply, setUploadingReply] = useState(false)
-  const [form] = Form.useForm()
-  const [replyForm] = Form.useForm()
+  const [revision, resetReply] = useState(0)
   const rows = (tickets.data || []).filter((row) => admin || row.userId === me.id)
   const current = rows.find((row) => row.id === selected)
-  const statuses: Record<string, [string, string]> = {
+  const statuses: Record<string, [string, BadgeProps['color']]> = {
     open: ['等待回复', 'warning'],
-    answered: ['有新回复', 'processing'],
-    closed: ['已关闭', 'default'],
+    answered: ['有新回复', 'brand'],
+    closed: ['已关闭', 'subtle'],
   }
-  async function submit() {
-    let values: Row
-    try {
-      values = await form.validateFields()
-    } catch {
-      return
-    }
+  async function submit(values: Row) {
     setBusy(true)
     try {
       const row = await rpc<Row>('support/tickets.create', values)
       setCreating(false)
-      form.resetFields()
       setSelected(row.id)
       tickets.reload()
-      message.success('工单已提交')
+      notify('success', '工单已提交')
     } catch (e) {
-      message.error(errorText(e))
+      notify('error', errorText(e))
     } finally {
       setBusy(false)
     }
@@ -66,189 +61,172 @@ export function PortalSupport({ admin = false }: { admin?: boolean }) {
     try {
       await rpc('support/tickets.close', { id: selected })
       tickets.reload()
-      message.success('工单已关闭')
+      notify('success', '工单已关闭')
     } catch (e) {
-      message.error(errorText(e))
+      notify('error', errorText(e))
     }
   }
   return (
     <>
-      <div className="page-heading">
-        <h1>{admin ? '工单管理' : '我的工单'}</h1>
-        <Space>
-          <Button icon={<ReloadOutlined />} onClick={tickets.reload}>
-            刷新
-          </Button>
-          {!admin && (
-            <Button type="primary" onClick={() => setCreating(true)}>
-              提交工单
-            </Button>
-          )}
-        </Space>
-      </div>
-      {tickets.error && (
-        <Alert
-          type="error"
-          title={tickets.error}
-          action={<Button onClick={tickets.reload}>重试</Button>}
-          className="portal-notice"
-        />
-      )}
-      <Table<Row>
-        rowKey="id"
-        size="small"
+      <ResourceBar
+        title={admin ? '工单管理' : '我的工单'}
+        refresh={tickets.reload}
+        error={tickets.error}
+        createLabel={admin ? undefined : '提交工单'}
+        onCreate={() => setCreating(true)}
+      />
+      <ResourceList
+        title="工单"
+        rows={rows}
         loading={tickets.loading}
-        dataSource={rows}
-        pagination={{ pageSize: 10 }}
-        scroll={{ x: 560 }}
-        locale={{
-          emptyText: (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={admin ? '暂无工单' : '还没有工单'}
-            />
-          ),
-        }}
+        pageSize={10}
+        empty={admin ? '暂无工单' : '还没有工单'}
         columns={[
           {
-            title: '主题',
-            dataIndex: 'subject',
-            render: (value, row) => (
-              <Button
-                type="link"
-                className="portal-inline-button"
+            key: 'subject',
+            label: '主题',
+            render: (row) => (
+              <Link
                 onClick={() => {
                   setSelected(row.id)
-                  replyForm.resetFields()
                 }}
               >
-                {value}
-              </Button>
+                {row.subject}
+              </Link>
             ),
           },
-          ...(admin ? [{ title: '用户', dataIndex: 'email' }] : []),
+          ...(admin ? [{ key: 'email', label: '用户' }] : []),
           {
-            title: '状态',
-            dataIndex: 'status',
-            render: (value) => (
-              <Tag color={statuses[value]?.[1]}>{statuses[value]?.[0] || value}</Tag>
+            key: 'status',
+            label: '状态',
+            render: (row) => (
+              <Badge appearance="tint" color={statuses[row.status]?.[1]}>
+                {statuses[row.status]?.[0] || row.status}
+              </Badge>
             ),
           },
-          { title: '更新时间', dataIndex: 'updatedAt', render: date },
+          { key: 'updatedAt', label: '更新时间', render: (row) => date(row.updatedAt) },
         ]}
       />
-      <Modal
-        open={creating}
-        title="提交工单"
-        onCancel={() => setCreating(false)}
-        onOk={() => void submit()}
-        confirmLoading={busy}
-        okButtonProps={{ disabled: uploadingCreate }}
-        okText="提交"
-        cancelText="取消"
-      >
-        <Form form={form} layout="vertical">
-          <Form.Item
-            name="subject"
-            label="主题"
-            rules={[{ required: true, message: '请输入主题' }]}
-          >
-            <Input />
-          </Form.Item>
-          <Form.Item
-            name="content"
-            label="问题描述"
-            rules={[{ required: true, message: '请描述遇到的问题' }]}
-          >
-            <TicketEditor onUploadingChange={setUploadingCreate} />
-          </Form.Item>
-        </Form>
-      </Modal>
+      {creating && (
+        <PanelDialog
+          title="提交工单"
+          close={() => {
+            if (!uploadingCreate) setCreating(false)
+          }}
+          submit={submit}
+          busy={busy}
+          disabled={uploadingCreate}
+          accept="提交"
+          cancel="取消"
+        >
+          <Field label="主题" required>
+            <Input name="subject" required />
+          </Field>
+          <FieldGroup label="问题描述" required>
+            <TicketEditor name="content" label="问题描述" onUploadingChange={setUploadingCreate} />
+          </FieldGroup>
+        </PanelDialog>
+      )}
       <Drawer
         open={!!selected}
-        title={current?.subject || '工单'}
-        size={600}
-        onClose={() => setSelected(undefined)}
-        extra={
-          current && current.status !== 'closed' ? (
+        position="end"
+        size="medium"
+        style={{ width: 'min(600px,100vw)' }}
+        onOpenChange={(_, d) => {
+          if (!d.open && !busy && !uploadingReply) setSelected(undefined)
+        }}
+      >
+        <DrawerHeader>
+          <DrawerHeaderTitle
+            action={
+              <Button
+                icon={<Dismiss20Regular />}
+                appearance="subtle"
+                aria-label="关闭"
+                disabled={busy || uploadingReply}
+                onClick={() => setSelected(undefined)}
+              />
+            }
+          >
+            {current?.subject || '工单'}
+          </DrawerHeaderTitle>
+        </DrawerHeader>
+        <DrawerBody>
+          {current && current.status !== 'closed' ? (
             <Button
               onClick={() =>
-                modal.confirm({
+                prompt({
                   title: '关闭此工单？',
-                  okText: '关闭工单',
-                  cancelText: '返回',
-                  onOk: close,
+                  accept: '关闭工单',
+                  cancel: '返回',
+                  run: close,
                 })
               }
             >
               关闭工单
             </Button>
-          ) : undefined
-        }
-      >
-        {current ? (
-          <>
-            <Descriptions
-              size="small"
-              column={1}
-              items={[
-                {
-                  key: 'status',
-                  label: '状态',
-                  children: statuses[current.status]?.[0] || current.status,
-                },
-                { key: 'updated', label: '最近更新', children: date(current.updatedAt) },
-              ]}
-            />
-            <div className="ticket-conversation">
-              {current.thread && <div className="ticket-legacy">{current.thread}</div>}
-              {(current.messages || []).map((entry: Row) => (
-                <article className="ticket-message" key={entry.id}>
-                  <div className="ticket-message-meta">
-                    <strong>{entry.author || '用户'}</strong>
-                    <span>{date(entry.createdAt)}</span>
-                  </div>
-                  <TicketMarkdown value={String(entry.content || '')} />
-                </article>
-              ))}
-            </div>
-            {current.status !== 'closed' && (
-              <Form
-                form={replyForm}
-                layout="vertical"
-                onFinish={async (values) => {
-                  setBusy(true)
-                  try {
-                    await rpc('support/tickets.reply', {
-                      id: current.id,
-                      ...values,
-                    })
-                    replyForm.resetFields()
-                    tickets.reload()
-                    message.success('回复已发送')
-                  } catch (e) {
-                    message.error(errorText(e))
-                  } finally {
-                    setBusy(false)
-                  }
-                }}
-              >
-                <Form.Item
-                  name="message"
-                  label="回复"
-                  rules={[{ required: true, message: '请输入回复内容' }]}
+          ) : undefined}
+          {current ? (
+            <>
+              <dl className="detail-grid">
+                <dt>状态</dt>
+                <dd>{statuses[current.status]?.[0] || current.status}</dd>
+                <dt>最近更新</dt>
+                <dd>{date(current.updatedAt)}</dd>
+              </dl>
+              <div className="ticket-conversation">
+                {current.thread && <div className="ticket-legacy">{current.thread}</div>}
+                {(current.messages || []).map((entry: Row) => (
+                  <article className="ticket-message" key={entry.id}>
+                    <div className="ticket-message-meta">
+                      <strong>{entry.author || '用户'}</strong>
+                      <span>{date(entry.createdAt)}</span>
+                    </div>
+                    <TicketMarkdown value={String(entry.content || '')} />
+                  </article>
+                ))}
+              </div>
+              {current.status !== 'closed' && (
+                <form
+                  className="editor-form"
+                  key={current.id}
+                  onSubmit={submitFields(async (values) => {
+                    if (busy || uploadingReply) return
+                    setBusy(true)
+                    try {
+                      await rpc('support/tickets.reply', {
+                        id: current.id,
+                        ...values,
+                      })
+                      resetReply((v) => v + 1)
+                      tickets.reload()
+                      notify('success', '回复已发送')
+                    } catch (e) {
+                      notify('error', errorText(e))
+                    } finally {
+                      setBusy(false)
+                    }
+                  })}
                 >
-                  <TicketEditor onUploadingChange={setUploadingReply} />
-                </Form.Item>
-                <Button type="primary" htmlType="submit" loading={busy} disabled={uploadingReply}>
-                  发送回复
-                </Button>
-              </Form>
-            )}
-          </>
-        ) : (
-          <Spin />
-        )}
+                  <FieldGroup required label="回复">
+                    <TicketEditor
+                      key={revision}
+                      name="message"
+                      label="回复"
+                      onUploadingChange={setUploadingReply}
+                    />
+                  </FieldGroup>
+                  <Button type="submit" appearance="primary" disabled={busy || uploadingReply}>
+                    发送回复
+                  </Button>
+                </form>
+              )}
+            </>
+          ) : (
+            <Spinner size="small" />
+          )}
+        </DrawerBody>
       </Drawer>
     </>
   )

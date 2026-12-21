@@ -120,3 +120,34 @@ func TestUserSearchKeepsRecordScope(t *testing.T) {
 		t.Fatal("user search bypassed scope or failed", response.Body.String(), err)
 	}
 }
+
+func TestRuntimePageTotals(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "data.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.DB.Close()
+	manifest, _ := json.Marshal(p.Manifest{ID: "reader", Permissions: []string{"storage:own"}})
+	if _, err := db.DB.Exec("INSERT INTO plugins VALUES('reader',?,1,'0.0.1','local','now')", string(manifest)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b", "c", "disabled", "other"} {
+		machine := 1
+		if id == "other" {
+			machine = 2
+		}
+		if err := db.Put("reader", "nodes", id, p.Record{"enabled": id != "disabled", "machineId": machine}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := &Server{Store: db, Plugins: plugins.New(db, t.TempDir(), "")}
+	for _, tc := range []struct{ offset, limit, count int }{{0, 5, 3}, {0, 2, 2}, {2, 2, 1}, {5, 2, 0}} {
+		body, _ := json.Marshal(p.Query{Collection: "nodes", Filters: []p.Filter{{Field: "machineId", Value: 1}, {Field: "enabled", Value: true}}, Offset: tc.offset, Limit: tc.limit})
+		response := httptest.NewRecorder()
+		server.queryRuntime(response, httptest.NewRequest("POST", "/", strings.NewReader(string(body))), p.Actor{Role: "service", Plugin: "reader"})
+		var result struct{ Data p.QueryResult }
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Data.Total != 3 || len(result.Data.Items) != tc.count {
+			t.Fatalf("page %+v: %s", tc, response.Body.String())
+		}
+	}
+}

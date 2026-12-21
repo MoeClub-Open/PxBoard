@@ -1,272 +1,87 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense } from 'react'
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { Spinner } from '@fluentui/react-components'
 import {
-  Link,
-  Navigate,
-  Route,
-  Routes,
-  useLocation,
-  useNavigate,
-  useParams,
-} from 'react-router-dom'
-import { App, Avatar, Button, Drawer, Dropdown, Empty, Layout, Menu, Space, Spin } from 'antd'
-import {
-  AppstoreOutlined,
-  CloudServerOutlined,
-  CustomerServiceOutlined,
-  FileTextOutlined,
-  GiftOutlined,
-  LinkOutlined,
-  LogoutOutlined,
-  MenuOutlined,
-  UserOutlined,
-} from '@ant-design/icons'
-import { rpc } from '../api'
+  Apps20Regular,
+  Server20Regular,
+  Chat20Regular,
+  DocumentText20Regular,
+  Gift20Regular,
+  Link20Regular,
+  Home20Regular,
+  Share20Regular,
+  BuildingShop20Regular,
+  Wallet20Regular,
+} from '@fluentui/react-icons'
+import { Workspace, type Destination } from '../components/Workspace'
 import { useSession } from '../context'
-import { Brand } from '../components/Brand'
-import { AppearanceButton } from '../appearance'
-import ResourcePage from '../components/ResourcePage'
-import { useBrandTitle } from '../branding'
-import Account from './Account'
-import { PortalSubscriptions } from './PortalSubscriptions'
 import { PortalHelp } from './PortalHelp'
-import PortalStatus from './PortalStatus'
-import PortalRedeem from './PortalRedeem'
+import PortalOverview from './PortalOverview'
 import '../portal.css'
 
+const Account = lazy(() => import('./Account'))
+const ResourcePage = lazy(() => import('../components/ResourcePage'))
+const PortalSubscriptions = lazy(() =>
+  import('./PortalSubscriptions').then((m) => ({ default: m.PortalSubscriptions })),
+)
+
+const PortalStatus = lazy(() => import('./PortalStatus'))
+const PortalRedeem = lazy(() => import('./PortalRedeem'))
 const PortalSupport = lazy(() =>
-  import('./PortalSupport').then((module) => ({ default: module.PortalSupport })),
+  import('./PortalSupport').then((m) => ({ default: m.PortalSupport })),
 )
-const coveredPages = new Set([
-  'access/accounts',
-  'subscriptions/subscriptions',
-  'commerce/plans',
-  'commerce/orders',
-  'commerce/wallet',
-  'affiliate/referrals',
-  'redeem/redeem',
-  'support/tickets',
-  'support/content',
-  'support/notifications',
-  'nodes/status',
-])
-export type PortalProps = { onLogout: () => void }
-export type NavigationItem = { key: string; label: string; icon: ReactNode }
+const PortalPlans = lazy(() => import('./PortalCommerce').then((m) => ({ default: m.PortalPlans })))
+const PortalOrders = lazy(() => import('./PortalOrders').then((m) => ({ default: m.PortalOrders })))
+const PortalWallet = lazy(() => import('./PortalWallet').then((m) => ({ default: m.PortalWallet })))
+const PortalReferrals = lazy(() => import('./PortalReferrals'))
 
-export function usePortalFeatures() {
-  const { plugins } = useSession()
-  const enabled = (id: string) => plugins.some((plugin) => plugin.id === id && plugin.enabled)
-  const hasPage = (id: string, pageId: string) =>
-    plugins.some(
-      (plugin) =>
-        plugin.id === id &&
-        plugin.enabled &&
-        plugin.pages.some(
-          (page) => page.id === pageId && page.roles.includes('member') && page.surface !== 'admin',
-        ),
-    )
-  return {
-    subscriptions: enabled('subscriptions'),
-    commerce: enabled('commerce'),
-    affiliate: hasPage('affiliate', 'referrals'),
-    redeem: hasPage('redeem', 'redeem'),
-    nodeStatus: hasPage('nodes', 'status'),
-    support: enabled('support'),
-  }
-}
-type Features = ReturnType<typeof usePortalFeatures>
-export const unavailable = (
-  <div className="surface-empty">
-    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="此功能暂未开放" />
-  </div>
-)
+// Each official page has a single route, icon and label. Commerce chunks load only on visit.
+const routes = [
+  ['commerce/plans', 'plans', '选购套餐', BuildingShop20Regular, PortalPlans],
+  ['subscriptions/subscriptions', 'subscriptions', '我的订阅', Link20Regular, PortalSubscriptions],
+  ['commerce/orders', 'orders', '我的订单', DocumentText20Regular, PortalOrders],
+  ['commerce/wallet', 'wallet', '账户余额', Wallet20Regular, PortalWallet],
+  ['affiliate/referrals', 'referrals', '推广返佣', Share20Regular, PortalReferrals],
+  ['redeem/redeem', 'redeem', '兑换码', Gift20Regular, PortalRedeem],
+  ['nodes/status', 'status', '服务器状态', Server20Regular, PortalStatus],
+  ['support/tickets', 'support', '我的工单', Chat20Regular, PortalSupport],
+  ['support/content', 'help', '使用帮助', DocumentText20Regular, PortalHelp],
+] as const
+const covered = new Set<string>(['access/accounts', ...routes.map(([id]) => id)])
+const unavailable = <div className="surface-empty">此功能暂未开放</div>
 
-export function subscriptionNavigation(features: Features): NavigationItem[] {
-  return features.subscriptions
-    ? [{ key: '/user/subscriptions', label: '我的订阅', icon: <LinkOutlined /> }]
-    : []
-}
-export function serviceNavigation(features: Features): NavigationItem[] {
-  return [
-    ...(features.redeem ? [{ key: '/user/redeem', label: '兑换码', icon: <GiftOutlined /> }] : []),
-    ...(features.nodeStatus
-      ? [{ key: '/user/status', label: '服务器状态', icon: <CloudServerOutlined /> }]
-      : []),
-    ...(features.support
-      ? [
-          { key: '/user/support', label: '我的工单', icon: <CustomerServiceOutlined /> },
-          { key: '/user/help', label: '使用帮助', icon: <FileTextOutlined /> },
-        ]
-      : []),
-  ]
-}
-export function serviceRoutes(features: Features) {
-  return (
-    <>
+export default function Portal({ onLogout }: { onLogout: () => void }) {
+  const { me, pages } = useSession()
+  const entries: Destination[] = [{ key: '/user', label: '我的服务', icon: <Home20Regular /> }]
+  const links = routes.map(([id, path, label, Icon, Content]) => {
+    const enabled = pages.has(id) && (!id.startsWith('commerce/') || me.mode === 'business')
+    if (enabled) entries.push({ key: '/user/' + path, label, icon: <Icon /> })
+    return <Route key={id} path={path} element={enabled ? <Content /> : unavailable} />
+  })
+  // Only create extension routes for the pages actually exposed to this session.
+  for (const [id, page] of pages) {
+    if (covered.has(id)) continue
+    const path = 'extensions/' + id
+    entries.push({ key: '/user/' + path, label: page.title, icon: <Apps20Regular /> })
+    links.push(
       <Route
-        path="subscriptions"
-        element={features.subscriptions ? <PortalSubscriptions /> : unavailable}
-      />
-      <Route path="redeem" element={features.redeem ? <PortalRedeem /> : unavailable} />
-      <Route path="status" element={features.nodeStatus ? <PortalStatus /> : unavailable} />
-      <Route
-        path="support"
-        element={
-          features.support ? (
-            <Suspense fallback={<Spin />}>
-              <PortalSupport />
-            </Suspense>
-          ) : (
-            unavailable
-          )
-        }
-      />
-      <Route path="help" element={features.support ? <PortalHelp /> : unavailable} />
-    </>
-  )
-}
-
-function PortalExtension() {
-  const { pluginId, pageId } = useParams()
-  const { me, plugins } = useSession()
-  const id = `${pluginId}/${pageId}`
-  const page = plugins
-    .find((plugin) => plugin.id === pluginId && plugin.enabled)
-    ?.pages.find(
-      (item) =>
-        item.id === pageId &&
-        item.roles.includes('member') &&
-        item.roles.includes(me.role) &&
-        item.surface !== 'admin',
+        key={id}
+        path={path}
+        element={<ResourcePage key={id} pluginId={page.pluginId} pageId={page.id} />}
+      />,
     )
-  if (!page || coveredPages.has(id)) return unavailable
-  return <ResourcePage key={id} />
-}
-
-export default function PortalLayout({
-  onLogout,
-  navigation: entries,
-  children,
-}: PortalProps & { navigation: NavigationItem[]; children: ReactNode }) {
-  const { me, plugins } = useSession()
-  const { message } = App.useApp()
-  const location = useLocation()
-  const navigate = useNavigate()
-  const [mobile, setMobile] = useState(false)
-  const extraPages = plugins
-    .filter((plugin) => plugin.enabled)
-    .flatMap((plugin) =>
-      plugin.pages
-        .filter(
-          (page) =>
-            page.roles.includes('member') &&
-            page.roles.includes(me.role) &&
-            page.surface !== 'admin' &&
-            !coveredPages.has(`${plugin.id}/${page.id}`),
-        )
-        .map((page) => ({
-          key: `/user/extensions/${plugin.id}/${page.id}`,
-          label: page.title,
-          icon: <AppstoreOutlined />,
-        })),
-    )
-  const navigation = [...entries, ...extraPages]
-  const selected = location.pathname.replace(/\/$/, '')
-  const current = [...navigation, { key: '/user/account', label: '我的账户' }].find(
-    (item) => item.key === selected,
-  )
-  useEffect(() => {
-    setMobile(false)
-  }, [location.pathname])
-  useBrandTitle(current?.label || '用户中心')
-  async function logout() {
-    try {
-      await rpc('core/auth.logout')
-      onLogout()
-      navigate('/login')
-    } catch {
-      message.error('退出失败，请重试')
-    }
   }
-  const menu = (
-    <Menu
-      mode="inline"
-      selectedKeys={[selected]}
-      items={navigation}
-      onClick={({ key }) => navigate(key)}
-    />
-  )
   return (
-    <Layout className="customer-portal">
-      <Layout.Header className="portal-header">
-        <div className="portal-header-content">
-          <div className="portal-header-left">
-            <Button
-              className="portal-mobile-toggle"
-              type="text"
-              icon={<MenuOutlined />}
-              aria-label="打开导航"
-              onClick={() => setMobile(true)}
-            />
-            <Link className="portal-brand" to="/user">
-              <Brand />
-            </Link>
-            <Menu
-              mode="horizontal"
-              className="portal-top-menu"
-              selectedKeys={[selected]}
-              items={navigation}
-              onClick={({ key }) => navigate(key)}
-            />
-          </div>
-          <Space size={8}>
-            <AppearanceButton />
-            <Dropdown
-              trigger={['click']}
-              menu={{
-                items: [
-                  { key: 'identity', label: me.email, disabled: true },
-                  {
-                    key: 'account',
-                    label: '我的账户',
-                    icon: <UserOutlined />,
-                    onClick: () => navigate('/user/account'),
-                  },
-                  { type: 'divider' },
-                  {
-                    key: 'logout',
-                    label: '退出登录',
-                    icon: <LogoutOutlined />,
-                    onClick: () => void logout(),
-                  },
-                ],
-              }}
-            >
-              <Button type="text" className="portal-account">
-                <Avatar size={24}>{(me.name || me.email).slice(0, 1).toUpperCase()}</Avatar>
-                <span>{me.name || me.email}</span>
-              </Button>
-            </Dropdown>
-          </Space>
-        </div>
-      </Layout.Header>
-      <Drawer
-        title={<Brand />}
-        placement="left"
-        size={260}
-        open={mobile}
-        onClose={() => setMobile(false)}
-        styles={{ body: { padding: 0 } }}
-      >
-        {menu}
-      </Drawer>
-      <Layout.Content className="portal-content">
+    <Workspace entries={entries} home="/user" title="用户中心" onLogout={onLogout}>
+      <Suspense fallback={<Spinner size="small" />}>
         <Routes>
-          {children}
+          <Route index element={<PortalOverview />} />
+          {links}
+          <Route path="extensions/*" element={unavailable} />
           <Route path="account" element={<Account />} />
-          <Route path="extensions/:pluginId/:pageId" element={<PortalExtension />} />
           <Route path="*" element={<Navigate to="/user" replace />} />
         </Routes>
-      </Layout.Content>
-    </Layout>
+      </Suspense>
+    </Workspace>
   )
 }

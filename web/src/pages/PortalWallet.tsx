@@ -1,88 +1,84 @@
 import { useCurrency } from '../currency'
 import { useState } from 'react'
-import { Alert, Button, Card, Flex, InputNumber, Space, Statistic, Table, Typography } from 'antd'
-import { ReloadOutlined } from '@ant-design/icons'
-import { useRpc } from '../api'
-import type { Row } from '../api'
-import { useSession } from '../context'
+import { Button, MessageBar, MessageBarBody, Input } from '@fluentui/react-components'
+import { ResourceBar, ResourceList } from '../components/ResourceList'
 import Checkout from './Checkout'
-import { date, useWallet } from './PortalShared'
+import { date, useWallet, usePaymentChannels } from './portalData'
 
 export function PortalWallet() {
   const { money, currencyName, currencySymbol } = useCurrency()
-  const { plugins } = useSession()
   const wallet = useWallet()
-  const channels = useRpc<Row[]>(
-    plugins.some((p) => p.id === 'payments' && p.enabled) ? 'payments/channels.list' : null,
-  )
+  const channels = usePaymentChannels()
   const [amount, setAmount] = useState<number | null>(50)
   const [recharge, setRecharge] = useState<number>()
-  const canRecharge = (channels.data || []).some((row) => row.enabled !== false)
+  const canRecharge = channels.enabled.length > 0
   return (
     <>
-      <div className="page-heading">
-        <h1>账户余额</h1>
-        <Button icon={<ReloadOutlined />} onClick={wallet.reload}>
-          刷新
-        </Button>
+      <ResourceBar
+        title="账户余额"
+        error={wallet.error || channels.error}
+        refresh={() => {
+          wallet.reload()
+          channels.reload()
+        }}
+      />
+      <div className="metric-strip">
+        <div>
+          <span>可用余额</span>
+          <strong>{wallet.loading || wallet.error ? '—' : money(wallet.balance)}</strong>
+        </div>
+        {canRecharge && (
+          <div>
+            <div className="row-commands">
+              <Input
+                type="number"
+                aria-label={`充值金额（${currencyName}）`}
+                contentBefore={currencySymbol}
+                min={1}
+                step="0.01"
+                value={String(amount ?? '')}
+                onChange={(_, d) => setAmount(d.value ? Number(d.value) : null)}
+              />
+              <Button
+                appearance="primary"
+                disabled={
+                  amount === null ||
+                  amount < 1 ||
+                  !Number.isSafeInteger(Math.round(amount * 100)) ||
+                  Math.round(amount * 100) / 100 !== amount
+                }
+                onClick={() => setRecharge(Math.round(Number(amount) * 100))}
+              >
+                充值
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
-      {wallet.error && (
-        <Alert
-          type="error"
-          title={wallet.error}
-          action={<Button onClick={wallet.reload}>重试</Button>}
-          className="portal-notice"
-        />
+      {!canRecharge && !channels.loading && !channels.error && (
+        <MessageBar className="portal-notice">
+          <MessageBarBody>本站暂未提供在线充值</MessageBarBody>
+        </MessageBar>
       )}
-      <Card size="small" className="section-card">
-        <Flex justify="space-between" align="center" wrap gap={12}>
-          <Statistic title="可用余额" value={wallet.loading ? '—' : money(wallet.balance)} />
-          <Space.Compact>
-            <InputNumber
-              aria-label={`充值金额（${currencyName}）`}
-              prefix={currencySymbol}
-              min={1}
-              precision={2}
-              value={amount}
-              onChange={setAmount}
-            />
-            <Button
-              type="primary"
-              disabled={!canRecharge || !amount}
-              onClick={() => setRecharge(Math.round(Number(amount) * 100))}
-            >
-              充值
-            </Button>
-          </Space.Compact>
-        </Flex>
-      </Card>
-      {!canRecharge && !channels.loading && (
-        <Alert
-          type={channels.error ? 'warning' : 'info'}
-          title={channels.error || '本站暂未提供在线充值'}
-          className="portal-notice"
-        />
-      )}
-      <Table<Row>
-        rowKey="id"
-        size="small"
-        dataSource={wallet.rows}
+      <ResourceList
+        title="余额明细"
+        rows={wallet.rows}
         loading={wallet.loading}
-        pagination={{ pageSize: 10 }}
-        scroll={{ x: 500 }}
+        pageSize={10}
+        empty="暂无余额变动记录"
         columns={[
           {
-            title: '变动金额',
-            dataIndex: 'amount',
-            render: (value) => (
-              <Typography.Text type={value < 0 ? 'danger' : undefined}>
-                {value > 0 ? '+' : ''}
-                {money(value)}
-              </Typography.Text>
+            key: 'amount',
+            label: '变动金额',
+            render: (row) => (
+              <span className={row.amount < 0 ? 'amount-negative' : 'amount'}>
+                {row.amount > 0 ? '+' : ''}
+                {money(row.amount)}
+              </span>
             ),
           },
-          { title: '说明', dataIndex: 'reason' },
-          { title: '时间', dataIndex: 'createdAt', render: date },
+          { key: 'reason', label: '说明' },
+          { key: 'createdAt', label: '时间', render: (row) => date(row.createdAt) },
         ]}
       />
       {recharge !== undefined && (

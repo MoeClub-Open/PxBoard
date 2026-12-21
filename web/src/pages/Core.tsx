@@ -1,47 +1,44 @@
-import { useEffect, useState } from 'react'
+import { submitFields } from '../components/formSubmit'
+import { useFeedback } from '../components/useFeedback'
+import { PanelDialog } from '../components/Feedback'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Alert, App, Button, Card, Form, Input, Modal, Select, Space, Table, Tabs, Tag } from 'antd'
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
+import {
+  Badge,
+  Button,
+  Input,
+  Select,
+  Card,
+  Field,
+  MessageBar,
+  MessageBarBody,
+} from '@fluentui/react-components'
+import { ResourceBar, ResourceList, ResourceTabs, RowActions } from '../components/ResourceList'
+import { useListQuery } from '../components/useListQuery'
+import { PasswordInput } from '../components/PasswordInput'
 import { configurationChanged, errorText, rpc, useRpc } from '../api'
 import type { Row } from '../api'
 import { useSession } from '../context'
-import { activityLabel } from './Overview'
+import { activityLabel } from '../activity'
 import ResourcePage from '../components/ResourcePage'
 import { settingsDestinations } from '../settingsDestinations'
 import { adminURL } from '../adminPath'
 
 export function Users() {
-  const { message } = App.useApp()
+  const { notify } = useFeedback()
   const { me } = useSession()
-  const [search, setSearch] = useState('')
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(15)
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setQuery(search)
-      setPage(1)
-    }, 250)
-    return () => clearTimeout(timer)
-  }, [search])
+  const { search, onSearch, params, paging } = useListQuery(true, 15)
   const { data, loading, error, reload } = useRpc<{ items: Row[]; total: number }>(
     'core/users.list',
-    { limit: pageSize, offset: (page - 1) * pageSize, q: query },
+    params,
   )
   const [editor, setEditor] = useState<Row | null>(null)
   const [busy, setBusy] = useState(false)
-  const [form] = Form.useForm()
-  function open(row: Row = {}) {
-    form.resetFields()
-    form.setFieldsValue({ role: 'member', status: 'active', ...row })
-    setEditor(row)
-  }
-  async function submit() {
-    let body
-    try {
-      body = await form.validateFields()
-    } catch {
-      return
+  async function submit(body: Record<string, string>) {
+    // The native form omits disabled controls, so preserve the signed-in administrator's role and state.
+    if (editor?.id === me.id) {
+      body.role = editor.role
+      body.status = editor.status
     }
     setBusy(true)
     try {
@@ -49,181 +46,135 @@ export function Users() {
         editor?.id ? 'core/users.update' : 'core/users.create',
         editor?.id ? { ...body, id: editor.id } : body,
       )
-      message.success('已保存')
+      notify('success', '已保存')
       setEditor(null)
       reload()
     } catch (e) {
-      message.error(errorText(e))
+      notify('error', errorText(e))
     } finally {
       setBusy(false)
     }
   }
   return (
     <>
-      <div className="page-heading">
-        <h1>用户</h1>
-        <Space size={8} wrap>
-          <Input.Search
-            style={{ width: 220 }}
-            placeholder="搜索邮箱或姓名"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            allowClear
-          />
-          <Button icon={<ReloadOutlined />} onClick={reload}>
-            刷新
-          </Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => open()}>
-            添加用户
-          </Button>
-        </Space>
-      </div>
-      {error && <Alert type="error" title={error} showIcon className="page-notice" />}
-      <Table
-        rowKey="id"
-        size="small"
+      <ResourceBar
+        title="用户"
+        search={search}
+        onSearch={onSearch}
+        placeholder="搜索邮箱或姓名"
+        refresh={reload}
+        error={error}
+        createLabel="添加用户"
+        onCreate={() => setEditor({})}
+      />
+      <ResourceList
+        title="用户"
         loading={loading}
-        dataSource={data?.items}
-        pagination={{
-          current: page,
-          pageSize,
-          total: data?.total,
-          showSizeChanger: true,
-          showTotal: (total) => `共 ${total} 条`,
-          onChange: (current, size) => {
-            setPage(current)
-            setPageSize(size)
-          },
-        }}
-        scroll={{ x: 720 }}
+        rows={data?.items ?? []}
+        paging={{ ...paging, remoteTotal: data?.total ?? 0 }}
+        empty={search ? '没有匹配的用户' : '暂无用户'}
         columns={[
           {
-            title: '用户',
-            dataIndex: 'email',
-            render: (email: string, u: Row) => (
+            key: 'email',
+            label: '用户',
+            render: (u) => (
               <div className="plugin-name">
                 <strong>{u.name}</strong>
-                <span>{email}</span>
+                <span>{u.email}</span>
               </div>
             ),
           },
           {
-            title: '角色',
-            dataIndex: 'role',
-            render: (role: string) => (
-              <Tag className={role === 'admin' ? 'mode-tag' : undefined}>
-                {role === 'admin' ? '管理员' : '普通用户'}
-              </Tag>
+            key: 'role',
+            label: '角色',
+            render: (u) => (u.role === 'admin' ? '管理员' : '普通用户'),
+          },
+          {
+            key: 'status',
+            label: '状态',
+            render: (u) => (
+              <Badge appearance="tint" color={u.status === 'active' ? 'success' : 'danger'}>
+                {u.status === 'active' ? '正常' : '已停用'}
+              </Badge>
             ),
           },
           {
-            title: '状态',
-            dataIndex: 'status',
-            render: (status: string) => (
-              <Tag color={status === 'active' ? 'success' : 'error'}>
-                {status === 'active' ? '正常' : '已停用'}
-              </Tag>
-            ),
-          },
-          {
-            title: '创建时间',
-            dataIndex: 'createdAt',
-            render: (value: string) => new Date(value).toLocaleDateString('zh-CN'),
-          },
-          {
-            title: '操作',
-            key: 'actions',
-            width: 80,
-            render: (_: any, u: Row) => (
-              <Button type="link" size="small" onClick={() => open(u)}>
-                编辑
-              </Button>
-            ),
+            key: 'createdAt',
+            label: '创建时间',
+            render: (u) => new Date(u.createdAt).toLocaleDateString('zh-CN'),
           },
         ]}
+        commands={(u) => <RowActions edit={() => setEditor(u)} items={[]} />}
       />
-      <Modal
-        open={!!editor}
-        title={editor?.id ? '编辑用户' : '添加用户'}
-        onCancel={() => setEditor(null)}
-        onOk={submit}
-        confirmLoading={busy}
-        okText="保存"
-        cancelText="取消"
-      >
-        <Form form={form} layout="vertical" className="editor-form">
+      {editor && (
+        <PanelDialog
+          title={editor.id ? '编辑用户' : '添加用户'}
+          close={() => setEditor(null)}
+          submit={submit}
+          busy={busy}
+          cancel="取消"
+        >
           {!editor?.id && (
             <>
-              <Form.Item name="name" label="姓名">
-                <Input />
-              </Form.Item>
-              <Form.Item
-                name="email"
-                label="邮箱"
-                rules={[{ required: true, type: 'email', message: '请输入有效邮箱' }]}
-              >
-                <Input type="email" />
-              </Form.Item>
+              <Field label="姓名">
+                <Input name="name" />
+              </Field>
+              <Field label="邮箱" required>
+                <Input name="email" required type="email" />
+              </Field>
             </>
           )}
-          <Form.Item
-            name="password"
-            label={editor?.id ? '新密码（留空保留）' : '登录密码'}
-            rules={[{ required: !editor?.id, min: 10, message: '密码至少 10 位' }]}
-          >
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>
-          <Form.Item name="role" label="角色">
-            <Select
-              disabled={editor?.id === me.id}
-              options={[
-                { value: 'member', label: '普通用户' },
-                { value: 'admin', label: '管理员' },
-              ]}
+          <Field label={editor?.id ? '新密码（留空保留）' : '登录密码'} required={!editor?.id}>
+            <PasswordInput
+              name="password"
+              minLength={10}
+              required={!editor?.id}
+              autoComplete="new-password"
             />
-          </Form.Item>
+          </Field>
+          <Field label="角色">
+            <Select
+              name="role"
+              defaultValue={editor.role || 'member'}
+              disabled={editor?.id === me.id}
+            >
+              <option value="member">普通用户</option>
+              <option value="admin">管理员</option>
+            </Select>
+          </Field>
           {editor?.id && (
-            <Form.Item name="status" label="状态">
+            <Field label="状态">
               <Select
+                name="status"
+                defaultValue={editor.status || 'active'}
                 disabled={editor.id === me.id}
-                options={[
-                  { value: 'active', label: '正常' },
-                  { value: 'disabled', label: '停用' },
-                ]}
-              />
-            </Form.Item>
+              >
+                <option value="active">正常</option>
+                <option value="disabled">停用</option>
+              </Select>
+            </Field>
           )}
-        </Form>
-      </Modal>
+        </PanelDialog>
+      )}
     </>
   )
 }
 
 export function Settings() {
-  const { message } = App.useApp()
-  const { refresh, plugins, me } = useSession()
+  const { notify } = useFeedback()
+  const { refresh, pages, me } = useSession()
   const { data, loading, error } = useRpc<Row>('core/settings.get')
+  // Keep visited settings forms mounted so that switching tabs preserves unsaved edits.
+  const [visited, setVisited] = useState(['core'])
   const [busy, setBusy] = useState(false)
   if (loading) return null
-  const pluginSettings = plugins
-    .filter((plugin) => plugin.enabled)
-    .flatMap((plugin) =>
-      plugin.pages
-        .filter(
-          (page) =>
-            page.roles.includes('admin') &&
-            page.surface !== 'portal' &&
-            settingsDestinations[`${plugin.id}/${page.id}`] === '/admin/settings',
-        )
-        .map((page) => ({ plugin, page })),
-    )
+  const pluginSettings = [...pages].filter(([id]) => settingsDestinations[id] === '/admin/settings')
+  const active = pluginSettings.some(([id]) => id === visited[0]) ? visited[0] : 'core'
   const baseForm = (
-    <Card size="small" className="settings-card">
-      <Form
-        layout="vertical"
-        requiredMark={false}
-        initialValues={data}
-        onFinish={async (body) => {
+    <Card className="settings-card">
+      <form
+        className="editor-form"
+        onSubmit={submitFields(async (body) => {
           setBusy(true)
           try {
             await rpc('core/settings.update', body)
@@ -233,44 +184,47 @@ export function Settings() {
               return
             }
             await refresh()
-            message.success('已保存')
+            notify('success', '已保存')
           } catch (e) {
-            message.error(errorText(e))
+            notify('error', errorText(e))
           } finally {
             setBusy(false)
           }
-        }}
+        })}
       >
-        <Form.Item label="使用方式">
-          <Space>
-            <Tag className="mode-tag">
+        <Field label="使用方式">
+          <div className="row-commands">
+            <Badge appearance="tint" color="brand">
               {{ personal: '自用', business: '商业运营' }[String(data?.mode)] || data?.mode}
-            </Tag>
+            </Badge>
             <Link to={adminURL('/admin/mode', me)}>切换使用方式</Link>
-          </Space>
-        </Form.Item>
-        <Form.Item name="publicUrl" label="公开访问地址">
-          <Input type="url" placeholder="https://panel.example.com" />
-        </Form.Item>
+          </div>
+        </Field>
+        <Field label="公开访问地址">
+          <Input
+            name="publicUrl"
+            defaultValue={data?.publicUrl}
+            type="url"
+            placeholder="https://panel.example.com"
+          />
+        </Field>
         {me.mode === 'business' && (
-          <Form.Item
-            name="adminPath"
-            label="后台入口路径"
-            rules={[
-              {
-                required: true,
-                pattern: /^\/[a-zA-Z0-9_-]{3,64}$/,
-                message: '请输入单级路径，例如 /manage',
-              },
-            ]}
-          >
-            <Input placeholder="/admin" autoComplete="off" />
-          </Form.Item>
+          <Field label="后台入口路径" required>
+            <Input
+              name="adminPath"
+              defaultValue={data?.adminPath}
+              pattern={'/[a-zA-Z0-9_\\-]{3,64}'}
+              title="请输入单级路径，例如 /manage"
+              required
+              placeholder="/admin"
+              autoComplete="off"
+            />
+          </Field>
         )}
-        <Button type="primary" htmlType="submit" loading={busy}>
+        <Button appearance="primary" type="submit" disabled={busy}>
           保存设置
         </Button>
-      </Form>
+      </form>
     </Card>
   )
   return (
@@ -278,27 +232,33 @@ export function Settings() {
       <div className="page-heading">
         <h1>系统设置</h1>
       </div>
-      {error && <Alert type="error" title={error} showIcon className="page-notice" />}
-      {pluginSettings.length ? (
-        <Tabs
-          items={[
-            { key: 'core', label: '基础设置', children: baseForm },
-            ...pluginSettings.map(({ plugin, page }) => ({
-              key: `${plugin.id}/${page.id}`,
-              label: page.title,
-              children: (
-                <ResourcePage
-                  key={`${plugin.id}/${page.id}`}
-                  pluginId={plugin.id}
-                  pageId={page.id}
-                  hideHeading
-                />
-              ),
-            })),
-          ]}
-        />
-      ) : (
-        baseForm
+      {error && (
+        <MessageBar intent="error" className="page-notice">
+          <MessageBarBody>{error}</MessageBarBody>
+        </MessageBar>
+      )}
+      {pluginSettings.length > 0 && (
+        <div className="resource-bar">
+          <ResourceTabs
+            activeKey={active}
+            onChange={(key) =>
+              setVisited((previous) => [key, ...previous.filter((id) => id !== key)])
+            }
+            items={[
+              { key: 'core', label: '基础设置' },
+              ...pluginSettings.map(([key, page]) => ({ key, label: page.title })),
+            ]}
+          />
+        </div>
+      )}
+      <div hidden={active !== 'core'}>{baseForm}</div>
+      {pluginSettings.map(
+        ([id, page]) =>
+          visited.includes(id) && (
+            <div key={id} hidden={active !== id}>
+              <ResourcePage pluginId={page.pluginId} pageId={page.id} hideHeading />
+            </div>
+          ),
       )}
     </>
   )
@@ -314,46 +274,36 @@ export function Activity() {
   )
   return (
     <>
-      <div className="page-heading">
-        <h1>操作记录</h1>
-        <Space size={8} wrap>
-          <Input.Search
-            placeholder="搜索操作或对象"
-            allowClear
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ width: 200 }}
-          />
-          <Button icon={<ReloadOutlined />} onClick={reload}>
-            刷新
-          </Button>
-        </Space>
-      </div>
-      {error && <Alert type="error" title={error} showIcon className="page-notice" />}
-      <Table
-        rowKey="id"
-        size="small"
+      <ResourceBar
+        title="操作记录"
+        error={error}
+        refresh={reload}
+        placeholder="搜索操作或对象"
+        search={search}
+        onSearch={setSearch}
+      />
+      <ResourceList
+        key={search}
+        title="操作记录"
+        rows={rows}
         loading={loading}
-        dataSource={rows}
-        scroll={{ x: 720 }}
-        pagination={{ pageSize: 15, showTotal: (total) => `共 ${total} 条` }}
+        pageSize={15}
         columns={[
           {
-            title: '时间',
-            dataIndex: 'createdAt',
-            width: 180,
-            render: (v: string) => new Date(v).toLocaleString('zh-CN'),
+            key: 'createdAt',
+            label: '时间',
+            render: (r) => new Date(r.createdAt).toLocaleString('zh-CN'),
           },
-          { title: '操作人', dataIndex: 'actor' },
-          { title: '操作', dataIndex: 'action', render: activityLabel },
-          { title: '对象', dataIndex: 'target', ellipsis: true },
+          { key: 'actor', label: '操作人' },
+          { key: 'action', label: '操作', render: (r) => activityLabel(r.action) },
+          { key: 'target', label: '对象' },
         ]}
       />
     </>
   )
 }
 export function Jobs() {
-  const { message } = App.useApp()
+  const { notify } = useFeedback()
   const { data, loading, error, reload } = useRpc<Row[]>('core/jobs.list')
   const [search, setSearch] = useState('')
   const rows = (data || []).filter((item) =>
@@ -363,63 +313,48 @@ export function Jobs() {
   )
   return (
     <>
-      <div className="page-heading">
-        <h1>后台任务</h1>
-        <Space size={8} wrap>
-          <Input.Search
-            placeholder="搜索事件或插件"
-            allowClear
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ width: 200 }}
-          />
-          <Button icon={<ReloadOutlined />} onClick={reload}>
-            刷新
-          </Button>
-        </Space>
-      </div>
-      {error && <Alert type="error" title={error} showIcon className="page-notice" />}
-      <Table
-        rowKey={(row) => `${row.id}/${row.plugin}`}
-        size="small"
+      <ResourceBar
+        title="后台任务"
+        error={error}
+        refresh={reload}
+        placeholder="搜索事件或插件"
+        search={search}
+        onSearch={setSearch}
+      />
+      <ResourceList
+        key={search}
+        title="后台任务"
+        rows={rows}
+        rowKey={(row) => row.id + '/' + row.plugin}
         loading={loading}
-        dataSource={rows}
-        pagination={{ pageSize: 15, showTotal: (total) => `共 ${total} 条` }}
-        scroll={{ x: 800 }}
+        pageSize={15}
         columns={[
-          { title: '事件', dataIndex: 'type' },
-          { title: '插件', dataIndex: 'plugin' },
-          { title: '重试次数', dataIndex: 'attempts', width: 90 },
-          { title: '错误', dataIndex: 'error', ellipsis: true },
+          { key: 'type', label: '事件' },
+          { key: 'plugin', label: '插件' },
+          { key: 'attempts', label: '重试次数' },
+          { key: 'error', label: '错误' },
           {
-            title: '下次处理',
-            dataIndex: 'nextAt',
-            width: 180,
-            render: (v: string) => new Date(v).toLocaleString('zh-CN'),
-          },
-          {
-            title: '操作',
-            key: 'action',
-            width: 80,
-            render: (_: any, row: Row) => (
-              <Button
-                type="link"
-                size="small"
-                onClick={async () => {
-                  try {
-                    await rpc('core/jobs.retry', { id: row.id })
-                    message.success('已重新加入队列')
-                    reload()
-                  } catch (e) {
-                    message.error(errorText(e))
-                  }
-                }}
-              >
-                重试
-              </Button>
-            ),
+            key: 'nextAt',
+            label: '下次处理',
+            render: (r) => new Date(r.nextAt).toLocaleString('zh-CN'),
           },
         ]}
+        commands={(row) => (
+          <Button
+            size="small"
+            onClick={async () => {
+              try {
+                await rpc('core/jobs.retry', { id: row.id })
+                notify('success', '已重新加入队列')
+                reload()
+              } catch (e) {
+                notify('error', errorText(e))
+              }
+            }}
+          >
+            重试
+          </Button>
+        )}
       />
     </>
   )

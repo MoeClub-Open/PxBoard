@@ -1,5 +1,5 @@
+import { MessageBar, MessageBarBody, Spinner } from '@fluentui/react-components'
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Spin } from 'antd'
 import { errorText, rpc } from '../api'
 
 type Provider = 'turnstile' | 'hcaptcha' | 'recaptcha'
@@ -152,6 +152,10 @@ export function HumanChallenge({
 }
 
 export function ChallengeNotice({ loading, error }: { loading: boolean; error: string }) {
-  if (loading) return <Spin size="small" />
-  return error ? <Alert type="error" title={error} showIcon className="page-notice" /> : null
+  if (loading) return <Spinner size="small" />
+  return error ? (
+    <MessageBar intent="error" className="page-notice">
+      <MessageBarBody>{error}</MessageBarBody>
+    </MessageBar>
+  ) : null
 }

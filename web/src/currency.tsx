@@ -1,32 +1,30 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { rpc } from './api'
-import { initialPublicSite } from './publicSite'
+import { usePublicSite } from './publicSite'
 
 type Currency = { currencyName: string; currencySymbol: string }
 const defaults: Currency = { currencyName: '单位', currencySymbol: '' }
 const CurrencyContext = createContext<Currency>(defaults)
 
-export function CurrencyProvider({ children }: { children: ReactNode }) {
-  const [currency, setCurrency] = useState<Currency>(
-    () => initialPublicSite()?.site.data?.currency || defaults,
-  )
-  const reload = useCallback(async () => {
-    try {
-      setCurrency(await rpc<Currency>('commerce/public.currency'))
-    } catch {}
-  }, [])
+export function CurrencyProvider({ children, enabled }: { children: ReactNode; enabled: boolean }) {
+  const { data } = usePublicSite()
+  const [currency, setCurrency] = useState<Currency>()
   useEffect(() => {
-    void reload()
-    const refresh = () => void reload()
-    window.addEventListener('px:configuration-changed', refresh)
-    window.addEventListener('focus', refresh)
-    return () => {
-      window.removeEventListener('px:configuration-changed', refresh)
-      window.removeEventListener('focus', refresh)
-    }
-  }, [reload])
-  return <CurrencyContext.Provider value={currency}>{children}</CurrencyContext.Provider>
+    if (!enabled || !data) return
+    const controller = new AbortController()
+    rpc<Currency>('commerce/public.currency', undefined, { signal: controller.signal })
+      .then(setCurrency)
+      .catch(() => {})
+    return () => controller.abort()
+  }, [enabled, data])
+  return (
+    <CurrencyContext.Provider
+      value={enabled ? currency || data?.site.data?.currency || defaults : defaults}
+    >
+      {children}
+    </CurrencyContext.Provider>
+  )
 }
 
 export function useCurrency() {

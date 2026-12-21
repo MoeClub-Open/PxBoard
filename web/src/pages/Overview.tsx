@@ -1,16 +1,19 @@
+import { activityLabel } from '../activity'
 import { useCurrency } from '../currency'
-import { Alert, Button, Card, Col, Empty, Row, Space, Tag } from 'antd'
-import { CheckCircleFilled, ExclamationCircleFilled, ReloadOutlined } from '@ant-design/icons'
+import { ArrowClockwise20Regular } from '@fluentui/react-icons'
+import {
+  Button,
+  Card,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+} from '@fluentui/react-components'
 import { Link } from 'react-router-dom'
 import { useRpc } from '../api'
 import type { Plugin, Row as RecordRow } from '../api'
 import { useSession } from '../context'
 import { adminURL } from '../adminPath'
 
-const modeLabels: Record<string, string> = {
-  personal: '自用',
-  business: '商业运营',
-}
 function formatStat(value: unknown) {
   if (typeof value === 'number') return value.toLocaleString('zh-CN')
   if (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value)) {
@@ -20,11 +23,9 @@ function formatStat(value: unknown) {
 }
 function Summary({ plugin }: { plugin: Plugin }) {
   const { currencyName } = useCurrency()
-  const { me } = useSession()
+  const { me, pages } = useSession()
   const { data, loading, error, reload } = useRpc<RecordRow[]>(`${plugin.id}/summary.get`)
-  const firstPage = plugin.pages.find(
-    (page) => page.roles.includes(me.role) && page.surface !== 'portal',
-  )
+  const firstPage = plugin.pages.find((page) => pages.has(plugin.id + '/' + page.id))
   const href = firstPage
     ? adminURL(
         firstPage.shared
@@ -36,17 +37,12 @@ function Summary({ plugin }: { plugin: Plugin }) {
   return (
     <div className="summary-panel">
       <div className="summary-panel-head">
-        <span>{plugin.name}</span>
-        {href && (
-          <Link to={href} style={{ fontSize: 12, fontWeight: 400 }}>
-            查看
-          </Link>
-        )}
+        {href ? <Link to={href}>{plugin.name}</Link> : plugin.name}
       </div>
       {error ? (
         <span className="danger">
           {error}{' '}
-          <Button type="link" size="small" onClick={reload}>
+          <Button appearance="subtle" size="small" onClick={reload}>
             重试
           </Button>
         </span>
@@ -75,50 +71,45 @@ function Summary({ plugin }: { plugin: Plugin }) {
   )
 }
 export default function Overview() {
-  const { me, plugins, refresh } = useSession()
+  const { me, plugins, pages, refresh } = useSession()
   const { data, error, reload } = useRpc<RecordRow>('core/overview.get')
   const { data: activity, reload: reloadActivity } = useRpc<RecordRow[]>(
     me.role === 'admin' ? 'core/activity.list' : null,
   )
   const status = plugins.filter((p) => p.error)
   const summaries = plugins.filter(
-    (p) => p.enabled && p.summary && p.pages.some((page) => page.roles.includes(me.role)),
+    (p) => p.enabled && p.summary && p.pages.some((page) => pages.has(p.id + '/' + page.id)),
   )
   return (
     <>
       <div className="page-heading">
         <h1>总览</h1>
-        <Space size={8}>
-          <Tag className="mode-tag">{modeLabels[me.mode] || '自用'}</Tag>
-          <Button
-            icon={<ReloadOutlined />}
-            onClick={() => {
-              reload()
-              reloadActivity()
-              void refresh().catch(() => {})
-            }}
-          >
-            刷新
-          </Button>
-        </Space>
+        <Button
+          appearance="subtle"
+          icon={<ArrowClockwise20Regular />}
+          onClick={() => {
+            reload()
+            reloadActivity()
+            void refresh().catch(() => {})
+          }}
+        >
+          刷新
+        </Button>
       </div>
-      {error && <Alert type="error" title={error} showIcon className="page-notice" />}
+      {error && (
+        <MessageBar intent="error" className="page-notice">
+          <MessageBarBody>{error}</MessageBarBody>
+        </MessageBar>
+      )}
       {status.length > 0 && (
-        <Alert
-          type="error"
-          showIcon
-          className="page-notice"
-          title={`${status.length} 个插件运行异常：${status.map((p) => p.name).join('、')}`}
-          action={
-            me.role === 'admin' ? (
-              <Link to={adminURL('/admin/plugins?tab=installed', me)}>
-                <Button size="small" danger>
-                  处理
-                </Button>
-              </Link>
-            ) : undefined
-          }
-        />
+        <MessageBar intent="error" className="page-notice">
+          <MessageBarBody>{`${status.length} 个插件运行异常：${status.map((p) => p.name).join('、')}`}</MessageBarBody>
+          {me.role === 'admin' && (
+            <MessageBarActions>
+              <Link to={adminURL('/admin/plugins?tab=installed', me)}>处理</Link>
+            </MessageBarActions>
+          )}
+        </MessageBar>
       )}
       {me.role === 'admin' && (
         <div className="metric-strip">
@@ -131,7 +122,7 @@ export default function Overview() {
           <div>
             <span>运行插件</span>
             <strong>
-              {data?.enabled ?? '—'}
+              <Link to={adminURL('/admin/plugins?tab=installed', me)}>{data?.enabled ?? '—'}</Link>
               <small>/ {data?.plugins ?? 0}</small>
             </strong>
           </div>
@@ -161,112 +152,36 @@ export default function Overview() {
           ))}
         </div>
       )}
-      <Row gutter={[12, 12]}>
-        <Col xs={24} lg={me.role === 'admin' ? 12 : 24}>
-          <Card
-            size="small"
-            title="插件状态"
-            extra={
-              me.role === 'admin' ? (
-                <Link to={adminURL('/admin/plugins?tab=installed', me)}>管理</Link>
-              ) : undefined
-            }
-          >
-            {plugins.length ? (
-              <div className="plugin-grid">
-                {plugins.map((p) => (
-                  <div
-                    className="plugin-chip"
-                    key={p.id}
-                    title={p.error || `${p.name} v${p.version}`}
-                  >
-                    <div className="plugin-chip-main">
-                      {p.error ? (
-                        <ExclamationCircleFilled className="danger" />
-                      ) : (
-                        <CheckCircleFilled className={p.enabled ? 'success' : 'muted'} />
-                      )}
-                      <span>{p.name}</span>
-                    </div>
-                    {p.error ? (
-                      <Tag color="error" style={{ marginInlineEnd: 0 }}>
-                        异常
-                      </Tag>
-                    ) : !p.enabled ? (
-                      <Tag style={{ marginInlineEnd: 0 }}>停用</Tag>
-                    ) : (
-                      <code>v{p.version}</code>
-                    )}
+      {me.role === 'admin' && (
+        <Card>
+          <div className="summary-panel-head">
+            <h2>最近活动</h2>
+            <Link to={adminURL('/admin/activity', me)}>全部</Link>
+          </div>
+          {activity?.length ? (
+            <div className="data-list">
+              {activity.slice(0, 8).map((item) => (
+                <div className="data-row" key={item.id}>
+                  <div className="data-row-copy">
+                    <strong>{activityLabel(item.action)}</strong>
+                    <small>{item.actor}</small>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未安装插件">
-                {me.role === 'admin' && (
-                  <Link to={adminURL('/admin/plugins', me)}>
-                    <Button type="primary" size="small">
-                      前往插件中心
-                    </Button>
-                  </Link>
-                )}
-              </Empty>
-            )}
-          </Card>
-        </Col>
-        {me.role === 'admin' && (
-          <Col xs={24} lg={12}>
-            <Card
-              size="small"
-              title="最近活动"
-              extra={<Link to={adminURL('/admin/activity', me)}>全部</Link>}
-            >
-              {activity?.length ? (
-                <div className="data-list">
-                  {activity.slice(0, 8).map((item) => (
-                    <div className="data-row" key={item.id}>
-                      <div className="data-row-copy">
-                        <strong>{activityLabel(item.action)}</strong>
-                        <small>{item.actor}</small>
-                      </div>
-                      <span className="muted date-cell">
-                        {new Date(item.createdAt).toLocaleTimeString('zh-CN', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
-                  ))}
+                  <span className="muted date-cell">
+                    {new Date(item.createdAt).toLocaleTimeString('zh-CN', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
                 </div>
-              ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无活动" />
-              )}
-            </Card>
-          </Col>
-        )}
-      </Row>
+              ))}
+            </div>
+          ) : (
+            <div role="status" className="surface-empty">
+              暂无活动
+            </div>
+          )}
+        </Card>
+      )}
     </>
-  )
-}
-export function activityLabel(action: string) {
-  return (
-    {
-      'auth.login': '登录面板',
-      'auth.external-login': '第三方登录',
-      'auth.native-login': '客户端登录',
-      'auth.native-approved': '授权客户端登录',
-      'account.mfa-enabled': '开启两步验证',
-      'account.mfa-disabled': '关闭两步验证',
-      'plugin.install': '安装插件',
-      'plugin.enable': '启用插件',
-      'plugin.disable': '停用插件',
-      'plugin.restart': '重启插件',
-      'plugin.remove': '卸载插件',
-      'source.add': '添加插件源',
-      'user.create': '创建用户',
-      'user.update': '更新用户',
-      'settings.update': '更新系统设置',
-      'workspace.mode': '切换使用方式',
-      'migration.commit': '提交数据迁移',
-    }[action] || action
   )
 }

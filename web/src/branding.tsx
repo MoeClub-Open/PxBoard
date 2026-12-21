@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { rpcBatch } from './api'
-import { initialPublicSite } from './publicSite'
+import type { AuthInfo } from './api'
+import { rpc } from './api'
+import { usePublicSite } from './publicSite'
 
 interface BrandConfig {
   name: string
@@ -10,40 +11,37 @@ interface BrandConfig {
 }
 
 const defaults: BrandConfig = { name: 'PxBoard', logoUrl: '', faviconUrl: '' }
-const BrandingContext = createContext({ ...defaults, reload: async () => {} })
+const BrandingContext = createContext(defaults)
 
-export function BrandingProvider({ children }: { children: ReactNode }) {
-  const [fallbackName, setFallbackName] = useState(defaults.name)
-  const [custom, setCustom] = useState<Partial<BrandConfig>>(() => initialPublicSite()?.site || {})
+export function BrandingProvider({
+  children,
+  site,
+}: {
+  children: ReactNode
+  site: AuthInfo | null
+}) {
+  const { data } = usePublicSite()
+  const [custom, setCustom] = useState<Partial<BrandConfig>>({})
   const previousName = useRef(defaults.name)
-  const reload = useCallback(async () => {
-    try {
-      const batch = await rpcBatch([
-        { key: 'setup', service: 'core', method: 'setup.get' },
-        { key: 'branding', service: 'branding', method: 'public.get' },
-      ])
-      if (batch.setup?.status < 400 && batch.setup.data)
-        setFallbackName(batch.setup.data.name || defaults.name)
-      if (batch.branding?.status < 400 && batch.branding.data) setCustom(batch.branding.data)
-      else if (batch.branding?.status === 404) setCustom({})
-    } catch {}
-  }, [])
-  const brand = {
-    name: custom.name || fallbackName,
-    logoUrl: custom.logoUrl || '',
-    faviconUrl: custom.faviconUrl || '',
-    reload,
-  }
+  // A published site already contains the brand. Personal workspaces only
+  // need the standalone brand when there is no site provider.
+  const standalone = !data?.available && site?.extensions.includes('branding')
   useEffect(() => {
-    void reload()
-    const refresh = () => void reload()
-    window.addEventListener('px:configuration-changed', refresh)
-    window.addEventListener('focus', refresh)
-    return () => {
-      window.removeEventListener('px:configuration-changed', refresh)
-      window.removeEventListener('focus', refresh)
-    }
-  }, [reload])
+    if (!standalone) return
+    const controller = new AbortController()
+    rpc<BrandConfig>('branding/public.get', undefined, { signal: controller.signal })
+      .then(setCustom)
+      .catch(() => {
+        if (!controller.signal.aborted) setCustom({})
+      })
+    return () => controller.abort()
+  }, [data, standalone])
+  const source = data?.available ? data.site : standalone ? custom : {}
+  const brand = {
+    name: source.name || site?.name || data?.site.name || defaults.name,
+    logoUrl: source.logoUrl || '',
+    faviconUrl: source.faviconUrl || '',
+  }
   useEffect(() => {
     if (document.title === defaults.name || document.title === previousName.current)
       document.title = brand.name

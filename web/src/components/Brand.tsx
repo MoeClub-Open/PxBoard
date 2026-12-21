@@ -1,11 +1,9 @@
-import { theme } from 'antd'
 import { useBrand } from '../branding'
 
 export function Brand({ compact = false }: { compact?: boolean }) {
   const { name, logoUrl } = useBrand()
-  const { token } = theme.useToken()
   return (
-    <div className="brand" style={{ color: token.colorText }}>
+    <div className="brand" style={{ color: 'var(--px-text)' }}>
       {logoUrl ? (
         <img className="brand-logo" src={logoUrl} alt="" />
       ) : (

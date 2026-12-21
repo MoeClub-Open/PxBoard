@@ -1,113 +1,79 @@
-import { Button, Input, Space } from 'antd'
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
+import { LockClosed16Regular } from '@fluentui/react-icons'
+import { Badge, tokens } from '@fluentui/react-components'
 import type { Field, Row } from '../api'
-import { FluxChannels } from '../components/FluxChannels'
-import { NodeEndpoints } from '../components/NodeEndpoints'
-import { PlanPeriods } from '../components/PlanPeriods'
 import { periodLabel } from '../planPeriods'
-
-function SiteItemsEditor({
-  value = [],
-  onChange,
-  withRegion = false,
-}: {
-  value?: Row[]
-  onChange?: (value: Row[]) => void
-  withRegion?: boolean
-}) {
-  const items = Array.isArray(value) ? value : []
-  const update = (index: number, key: string, next: string) => {
-    onChange?.(items.map((item, i) => (i === index ? { ...item, [key]: next } : item)))
-  }
+function address(row: Row) {
+  const host = String(row.host ?? '')
   return (
-    <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-      {items.map((item, index) => (
-        <div
-          key={index}
-          style={{
-            padding: 10,
-            borderRadius: 6,
-            border: '1px solid var(--px-border-soft)',
-            background: 'var(--px-fill)',
-            display: 'grid',
-            gap: 6,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 6,
-              alignItems: 'center',
-            }}
-          >
-            <Input
-              style={{ flex: '1 1 180px' }}
-              aria-label={withRegion ? '线路标题' : '功能标题'}
-              placeholder={withRegion ? '线路名称' : '功能名称'}
-              value={String(item.title ?? '')}
-              onChange={(e) => update(index, 'title', e.target.value)}
-            />
-            {withRegion && (
-              <Input
-                style={{ flex: '1 1 180px' }}
-                aria-label="覆盖区域或标签"
-                placeholder="区域或标签"
-                value={String(item.region ?? '')}
-                onChange={(e) => update(index, 'region', e.target.value)}
-              />
-            )}
-            <Button
-              type="text"
-              size="small"
-              danger
-              icon={<DeleteOutlined />}
-              aria-label="删除条目"
-              onClick={() => onChange?.(items.filter((_, i) => i !== index))}
-            />
-          </div>
-          <Input.TextArea
-            aria-label={withRegion ? '线路说明' : '功能说明'}
-            placeholder="说明"
-            autoSize={{ minRows: 2, maxRows: 4 }}
-            value={String(item.description ?? '')}
-            onChange={(e) => update(index, 'description', e.target.value)}
-          />
-        </div>
-      ))}
-      <Button
-        icon={<PlusOutlined />}
-        onClick={() =>
-          onChange?.([
-            ...items,
-            withRegion
-              ? { title: '', region: '', description: '' }
-              : { title: '', description: '' },
-          ])
-        }
-      >
-        {withRegion ? '添加线路介绍' : '添加功能特性'}
-      </Button>
-    </Space>
+    <>
+      {host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host}:{row.port}
+      {row.endpoints?.length > 1 && ' +' + (row.endpoints.length - 1)}
+    </>
   )
 }
 
-const controls = {
-  periods: () => <PlanPeriods />,
-  siteRoutes: () => <SiteItemsEditor withRegion />,
-  siteFeatures: () => <SiteItemsEditor />,
-  fluxChannels: () => <FluxChannels />,
-  nodeEndpoints: () => <NodeEndpoints />,
+function state(row: Row) {
+  return (
+    <span className="node-state">
+      <Badge
+        size="tiny"
+        style={{
+          backgroundColor: row.enabled
+            ? tokens.colorStatusSuccessForeground1
+            : tokens.colorNeutralForeground3,
+        }}
+      />
+      {row.enabled ? '已启用' : '已停用'}
+      <span>{row.visible === false ? '订阅隐藏' : '订阅显示'}</span>
+    </span>
+  )
 }
 
-export function officialControl(field: Field) {
-  return controls[field.type as keyof typeof controls]?.()
-}
-
-export function officialCell(field: Field, value: unknown, money: (amount: number) => string) {
-  if (field.type === 'fluxChannels' && Array.isArray(value)) {
-    return value.length ? String(value.length) + ' 条通道' : '未配置通道'
+export function officialCell(
+  plugin: string,
+  field: Field,
+  value: unknown,
+  money: (amount: number) => string,
+  row: Row,
+) {
+  if (plugin === 'nodes') {
+    switch (field.type) {
+      case 'nodeName':
+      case 'nodeSummary':
+        return (
+          <div className="node-name">
+            <strong>{String(value)}</strong>
+            {row.remark && (
+              <span title="备注名，仅管理员可见">
+                <LockClosed16Regular aria-label="内部备注" />
+                {row.remark}
+              </span>
+            )}
+            {field.type === 'nodeSummary' && (
+              <>
+                <span>
+                  {row.protocol} · {address(row)} · {row.trafficRate}×
+                </span>
+                {state(row)}
+              </>
+            )}
+          </div>
+        )
+      case 'nodeAddress':
+        return <span className="node-address">{address(row)}</span>
+      case 'nodeRate':
+        return String(value) + '×'
+      case 'nodeProtocol':
+        return String(value)
+      case 'nodeState':
+        return state(row)
+      case 'fluxChannels':
+        if (Array.isArray(value)) return value.length ? value.length + ' 条通道' : '未配置通道'
+    }
   }
+  if (plugin !== 'commerce') return undefined
+  if (field.type === 'discount')
+    return <span>{row.type === 'fixed' ? money(Number(value)) : String(value) + '%'}</span>
   if (field.type !== 'periods' || !Array.isArray(value)) return undefined
   return (
     <>

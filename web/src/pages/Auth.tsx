@@ -1,20 +1,27 @@
+import { ArrowLeft20Regular } from '@fluentui/react-icons'
+import { submitFields } from '../components/formSubmit'
 import { ChallengeNotice, HumanChallenge, useHumanChallenge } from '../components/HumanChallenge'
 import { useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
-import { Alert, Button, Form, Input } from 'antd'
-import { ArrowLeftOutlined, LockOutlined, MailOutlined } from '@ant-design/icons'
-import { ApiError, errorText, rpc, useRpc } from '../api'
-import type { AuthInfo } from './Register'
 import { loginTarget, nativeRequest } from '../nativeAuthorization'
+import { Button, Input, Field, MessageBar, MessageBarBody } from '@fluentui/react-components'
+import { PasswordInput } from '../components/PasswordInput'
+import { ApiError, errorText, rpc } from '../api'
+import type { AuthInfo, User } from '../api'
 import { AppearanceButton } from '../appearance'
 import { Brand } from '../components/Brand'
 import { OAuthButtons } from '../components/OAuthButtons'
 import { useBrandTitle } from '../branding'
 
-export default function Auth({ onLogin }: { onLogin: () => Promise<void> }) {
+export default function Auth({
+  auth,
+  onLogin,
+}: {
+  auth: AuthInfo | null
+  onLogin: () => Promise<User>
+}) {
   const challenge = useHumanChallenge()
   useBrandTitle('登录')
-  const { data: auth } = useRpc<AuthInfo>('core/setup.get')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [mfa, setMfa] = useState(false)
@@ -56,30 +63,30 @@ export default function Auth({ onLogin }: { onLogin: () => Promise<void> }) {
       </header>
       <main className="auth-form">
         <h1>登录</h1>
-        {error && <Alert type="error" title={error} showIcon className="page-notice" />}
-        <Form layout="vertical" onFinish={submit} requiredMark={false}>
-          <Form.Item
-            name="email"
-            label="邮箱"
-            rules={[{ required: true, type: 'email', message: '请输入有效邮箱' }]}
-          >
-            <Input prefix={<MailOutlined />} autoComplete="email" />
-          </Form.Item>
-          <Form.Item
-            name="password"
-            label="密码"
-            rules={[{ required: true, message: '请输入密码' }]}
-          >
-            <Input.Password prefix={<LockOutlined />} autoComplete="current-password" />
-          </Form.Item>
+        {error && (
+          <MessageBar intent="error" className="page-notice">
+            <MessageBarBody>{error}</MessageBarBody>
+          </MessageBar>
+        )}
+        <form className="editor-form" onSubmit={submitFields(submit)}>
+          <Field label="邮箱" required>
+            <Input name="email" required type="email" autoComplete="email" />
+          </Field>
+          <Field label="密码" required>
+            <PasswordInput name="password" required autoComplete="current-password" />
+          </Field>
           {mfa && (
-            <Form.Item
-              name="code"
-              label="动态验证码"
-              rules={[{ required: true, len: 6, message: '请输入 6 位验证码' }]}
-            >
-              <Input autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={6} />
-            </Form.Item>
+            <Field label="动态验证码" required>
+              <Input
+                name="code"
+                minLength={6}
+                required
+                autoFocus
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+              />
+            </Field>
           )}
           <ChallengeNotice loading={challenge.loading} error={challenge.error} />
           {challenge.policy && (challenge.required('login') || challenge.required('oauth')) && (
@@ -91,30 +98,30 @@ export default function Auth({ onLogin }: { onLogin: () => Promise<void> }) {
             />
           )}
           <Button
-            type="primary"
-            htmlType="submit"
-            block
-            loading={busy}
-            disabled={challenge.loading}
+            appearance="primary"
+            type="submit"
+            aria-busy={busy}
+            disabled={busy || challenge.loading}
           >
-            登录
+            {busy ? '正在登录…' : '登录'}
           </Button>
           <div className="auth-links">
             {!!auth?.registration?.length && <Link to={registerPath}>注册</Link>}
             {auth?.passwordReset && <Link to="/forgot">忘记密码</Link>}
           </div>
-        </Form>
-        <OAuthButtons
-          redirectPath={next || '/user'}
-          preferredProviderId={preferredProviderId}
-          challenge={challenge}
-        />
+        </form>
+        {auth?.extensions.includes('oauth') && (
+          <OAuthButtons
+            redirectPath={next || '/user'}
+            preferredProviderId={preferredProviderId}
+            challenge={challenge}
+          />
+        )}
       </main>
     </div>
   )
 }
 
-export { default as Register } from './Register'
 export function Reset({ request = false }: { request?: boolean }) {
   useBrandTitle(request ? '找回密码' : '设置新密码')
   const challenge = useHumanChallenge()
@@ -132,18 +139,21 @@ export function Reset({ request = false }: { request?: boolean }) {
       </header>
       <main className="auth-form">
         <h1>{request ? '找回密码' : '设置新密码'}</h1>
-        {error && <Alert type="error" title={error} showIcon className="page-notice" />}
+        {error && (
+          <MessageBar intent="error" className="page-notice">
+            <MessageBarBody>{error}</MessageBarBody>
+          </MessageBar>
+        )}
         {done ? (
-          <Alert
-            type="success"
-            title={request ? '如果该邮箱可用，将收到密码重置邮件' : '密码已更新，请重新登录'}
-            showIcon
-          />
+          <MessageBar intent="success">
+            <MessageBarBody>
+              {request ? '如果该邮箱可用，将收到密码重置邮件' : '密码已更新，请重新登录'}
+            </MessageBarBody>
+          </MessageBar>
         ) : (
-          <Form
-            layout="vertical"
-            requiredMark={false}
-            onFinish={async (values) => {
+          <form
+            className="editor-form"
+            onSubmit={submitFields(async (values) => {
               if (
                 request &&
                 (challenge.loading ||
@@ -168,24 +178,21 @@ export function Reset({ request = false }: { request?: boolean }) {
                 if (request) challenge.reset()
                 setBusy(false)
               }
-            }}
+            })}
           >
             {request ? (
-              <Form.Item
-                name="email"
-                label="邮箱"
-                rules={[{ required: true, type: 'email', message: '请输入有效邮箱' }]}
-              >
-                <Input type="email" prefix={<MailOutlined />} autoComplete="email" />
-              </Form.Item>
+              <Field label="邮箱" required>
+                <Input name="email" required type="email" autoComplete="email" />
+              </Field>
             ) : (
-              <Form.Item
-                name="password"
-                label="新密码"
-                rules={[{ required: true, min: 10, message: '密码至少 10 位' }]}
-              >
-                <Input.Password prefix={<LockOutlined />} autoComplete="new-password" />
-              </Form.Item>
+              <Field label="新密码" required>
+                <PasswordInput
+                  name="password"
+                  minLength={10}
+                  required
+                  autoComplete="new-password"
+                />
+              </Field>
             )}
             {request && <ChallengeNotice loading={challenge.loading} error={challenge.error} />}
             {request && challenge.policy && challenge.required('reset') && (
@@ -197,19 +204,18 @@ export function Reset({ request = false }: { request?: boolean }) {
               />
             )}
             <Button
-              type="primary"
-              block
-              htmlType="submit"
-              loading={busy}
-              disabled={request && challenge.loading}
+              appearance="primary"
+              type="submit"
+              aria-busy={busy}
+              disabled={busy || (request && challenge.loading)}
             >
               {request ? '发送重置邮件' : '更新密码'}
             </Button>
-          </Form>
+          </form>
         )}
         <div className="auth-links">
           <Link to="/login">
-            <ArrowLeftOutlined /> 返回登录
+            <ArrowLeft20Regular /> 返回登录
           </Link>
         </div>
       </main>

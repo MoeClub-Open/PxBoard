@@ -1,21 +1,26 @@
+import { CopyText } from '../components/CopyText'
+import { useFeedback } from '../components/useFeedback'
 import { useCurrency } from '../currency'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import {
-  Alert,
-  App,
   Button,
-  Descriptions,
-  Form,
-  Input,
-  Modal,
+  Dialog,
+  DialogSurface,
+  DialogBody,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  Field,
   Radio,
-  Space,
-  Typography,
-} from 'antd'
-import { errorText, redirectToPayment, rpc, useRpc } from '../api'
+  RadioGroup,
+  Input,
+  MessageBar,
+  MessageBarBody,
+} from '@fluentui/react-components'
+import { useRpc, errorText, redirectToPayment, rpc } from '../api'
 import type { Row } from '../api'
-import { useSession } from '../context'
-import { date, OrderStatus, useWallet } from './PortalShared'
+import { date, usePaymentChannels, useWallet } from './portalData'
+import { OrderStatus } from './PortalShared'
 import { availablePeriods, periodLabel } from '../planPeriods'
 
 type Intent = { plan?: Row; order?: Row; rechargeAmount?: number }
@@ -28,13 +33,7 @@ export default function Checkout({
   onClose: () => void
   onComplete: () => void
 }) {
-  const { plugins } = useSession()
-  const { message } = App.useApp()
-  const wallet = useWallet()
-  const channels = useRpc<Row[]>(
-    plugins.some((p) => p.id === 'payments' && p.enabled) ? 'payments/channels.list' : null,
-  )
-  const enabledChannels = (channels.data || []).filter((row) => row.enabled !== false)
+  const { notify } = useFeedback()
   const [order, setOrder] = useState<Row | undefined>(intent.order)
   const [selectedMethod, setSelectedMethod] = useState<string | null>(null)
   const [coupon, setCoupon] = useState('')
@@ -43,15 +42,27 @@ export default function Checkout({
   const period = periods.find((item) => item.id === periodId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [quote, setQuote] = useState<Row>()
-  const [quoteError, setQuoteError] = useState('')
-  const [quoting, setQuoting] = useState(false)
   const working = useRef(false)
   const completed = useRef(false)
-  const onCompleteRef = useRef(onComplete)
-  onCompleteRef.current = onComplete
   const requestId = useRef(crypto.randomUUID())
   const recharge = intent.rechargeAmount !== undefined || order?.kind === 'recharge'
+  const settled = !!order && order.status !== 'pending'
+  const wallet = useWallet(!recharge && !settled)
+  const channels = usePaymentChannels(!settled)
+  const enabledChannels = channels.enabled
+  // Quote and create share the same normalized selection. Never submit a previous period's price.
+  const selection = { planId: intent.plan?.id, periodId, coupon: coupon.trim() }
+  const {
+    data: quote,
+    loading: quoting,
+    error: quoteError,
+    reload: retryQuote,
+  } = useRpc<Row>(
+    !order && !recharge && selection.planId && periodId ? 'commerce/orders.quote' : null,
+    selection,
+    0,
+    300,
+  )
   const { money } = useCurrency()
   const breakdown = order || quote
   const amount = Number(
@@ -71,38 +82,11 @@ export default function Checkout({
             ? 'wallet'
             : ''
   const method = selectedMethod ?? defaultMethod
-  useEffect(() => {
-    if (order || recharge || !intent.plan?.id || !periodId) return
-    let current = true
-    setQuoting(true)
-    setQuote(undefined)
-    setQuoteError('')
-    const timer = window.setTimeout(() => {
-      rpc<Row>('commerce/orders.quote', {
-        planId: intent.plan?.id,
-        periodId,
-        coupon: coupon.trim(),
-      })
-        .then((data) => {
-          if (current) setQuote(data)
-        })
-        .catch((e) => {
-          if (current) setQuoteError(errorText(e))
-        })
-        .finally(() => {
-          if (current) setQuoting(false)
-        })
-    }, 300)
-    return () => {
-      current = false
-      window.clearTimeout(timer)
-    }
-  }, [order, recharge, intent.plan?.id, periodId, coupon])
   function complete() {
     if (completed.current) return
     completed.current = true
-    message.success(recharge ? '充值已到账' : '支付成功，服务已开通')
-    onCompleteRef.current()
+    notify('success', recharge ? '充值已到账' : '支付成功，服务已开通')
+    onComplete()
   }
   async function proceed() {
     if (working.current) return
@@ -112,9 +96,7 @@ export default function Checkout({
     try {
       let activeOrder = order
       if (!activeOrder) {
-        const body = recharge
-          ? { kind: 'recharge', amount: intent.rechargeAmount }
-          : { planId: intent.plan?.id, periodId, coupon: coupon.trim() }
+        const body = recharge ? { kind: 'recharge', amount: intent.rechargeAmount } : selection
         activeOrder = await rpc<Row>('commerce/orders.create', {
           ...body,
           requestId: requestId.current,
@@ -130,7 +112,7 @@ export default function Checkout({
           complete()
         } else {
           setOrder(result)
-          message.info('订单正在处理，可在我的订单查看结果')
+          notify('info', '订单正在处理，可在我的订单查看结果')
         }
       } else {
         const result = await rpc<Row>('payments/checkout', {
@@ -149,184 +131,204 @@ export default function Checkout({
   const zeroDue =
     !recharge && (order ? Number(order.amount) === 0 : !!quote && !quoting && amount === 0)
   const insufficient = !zeroDue && method === 'wallet' && !wallet.loading && wallet.balance < amount
-  const settled = order && order.status !== 'pending'
+  const needsQuote = !order && !recharge
+  const canPay =
+    zeroDue ||
+    (!!method &&
+      (method !== 'wallet'
+        ? enabledChannels.some((channel) => String(channel.id) === method)
+        : !wallet.loading && !wallet.error && !insufficient))
+  const disabled = busy || (needsQuote && (!period || quoting || !quote || !!quoteError)) || !canPay
   return (
-    <Modal
+    <Dialog
       open
-      title={recharge ? '余额充值' : '确认购买'}
-      onCancel={busy ? undefined : onClose}
-      closable={!busy}
-      maskClosable={!busy}
-      footer={
-        settled ? (
-          <Button onClick={onClose}>关闭</Button>
-        ) : (
-          <Space>
-            <Button onClick={onClose} disabled={busy}>
-              {order ? '稍后支付' : '取消'}
-            </Button>
-            <Button
-              type="primary"
-              loading={busy}
-              disabled={
-                (!order && !recharge && (!period || quoting || !quote || !!quoteError)) ||
-                (!zeroDue && (insufficient || !method || (method === 'wallet' && wallet.loading)))
-              }
-              onClick={() => void proceed()}
-            >
-              {zeroDue ? '立即开通' : method === 'wallet' ? '余额支付' : '立即支付'}
-            </Button>
-          </Space>
-        )
-      }
+      onOpenChange={(_, d) => {
+        if (!busy && !d.open) onClose()
+      }}
     >
-      {error && <Alert type="error" title={error} showIcon className="portal-notice" />}
-      {quoteError && <Alert type="error" title={quoteError} showIcon className="portal-notice" />}
-      <Descriptions
-        column={1}
-        size="small"
-        items={[
-          {
-            key: 'name',
-            label: '商品',
-            children: order?.planName || intent.plan?.name || '余额充值',
-          },
-          ...(!recharge && (Number(breakdown?.discount) > 0 || Number(breakdown?.surplusAmount) > 0)
-            ? [
-                {
-                  key: 'original',
-                  label: '套餐原价',
-                  children: money(Number(breakdown?.originalAmount ?? period?.price ?? amount)),
-                },
-              ]
-            : []),
-          ...(Number(breakdown?.discount) > 0
-            ? [
-                {
-                  key: 'discount',
-                  label: '优惠减免',
-                  children: `−${money(Number(breakdown?.discount))}`,
-                },
-              ]
-            : []),
-          ...(Number(breakdown?.surplusAmount) > 0
-            ? [
-                {
-                  key: 'surplus',
-                  label: '原套餐剩余价值折抵',
-                  children: `−${money(Number(breakdown?.surplusAmount))}`,
-                },
-              ]
-            : []),
-          ...(Number(breakdown?.surplusCredit) > 0
-            ? [
-                {
-                  key: 'surplusCredit',
-                  label: '折抵余款转入余额',
-                  children: money(Number(breakdown?.surplusCredit)),
-                },
-              ]
-            : []),
-          {
-            key: 'amount',
-            label: '应付金额',
-            children: <strong>{quoting && !order ? '计算中…' : money(amount)}</strong>,
-          },
-          ...(order
-            ? [
-                {
-                  key: 'number',
-                  label: '订单号',
-                  children: <Typography.Text copyable>{order.number}</Typography.Text>,
-                },
-                { key: 'status', label: '状态', children: <OrderStatus value={order.status} /> },
-                ...(order.status === 'pending' && order.expiresAt
-                  ? [{ key: 'expiresAt', label: '支付截止', children: date(order.expiresAt) }]
-                  : []),
-              ]
-            : []),
-        ]}
-      />
-      {breakdown?.purchaseType === 'change' && (
-        <Alert
-          type="info"
-          showIcon
-          title="新套餐将在支付完成后立即生效，并重新计算期限和流量周期。"
-          className="portal-notice"
-        />
-      )}
-      {!order && !recharge && (
-        <Form layout="vertical" className="portal-checkout-form">
-          <Form.Item label="购买选项">
-            <Radio.Group
-              value={periodId}
-              onChange={(e) => {
-                setPeriodId(e.target.value)
-                requestId.current = crypto.randomUUID()
-              }}
-            >
-              <Space orientation="vertical">
-                {periods.map((item) => (
-                  <Radio key={item.id} value={item.id}>
-                    {periodLabel(item)} · {money(Number(item.price))}
-                  </Radio>
-                ))}
-              </Space>
-            </Radio.Group>
-          </Form.Item>
-          <Form.Item label="优惠码（可选）">
-            <Input
-              value={coupon}
-              onChange={(e) => {
-                setCoupon(e.target.value)
-                requestId.current = crypto.randomUUID()
-              }}
-            />
-          </Form.Item>
-        </Form>
-      )}
-      {!settled && !zeroDue && (
-        <div className="portal-payment-methods">
-          <h3>支付方式</h3>
-          {channels.error && (
-            <Alert
-              type="warning"
-              title={channels.error}
-              action={<Button onClick={channels.reload}>重试</Button>}
-              className="portal-notice"
-            />
-          )}
-          <Radio.Group value={method} onChange={(e) => setSelectedMethod(e.target.value)}>
-            <Space orientation="vertical">
-              {!recharge && (
-                <Radio value="wallet">
-                  账户余额{' '}
-                  <Typography.Text type="secondary">
-                    {wallet.loading ? '读取中…' : money(wallet.balance)}
-                  </Typography.Text>
-                </Radio>
+      <DialogSurface>
+        <DialogBody>
+          <DialogTitle>{recharge ? '余额充值' : '确认购买'}</DialogTitle>
+          <DialogContent>
+            <div className="dialog-fields">
+              {error && (
+                <MessageBar intent="error">
+                  <MessageBarBody>{error}</MessageBarBody>
+                </MessageBar>
               )}
-              {enabledChannels.map((channel) => (
-                <Radio key={channel.id} value={channel.id}>
-                  {channel.name}
-                </Radio>
-              ))}
-            </Space>
-          </Radio.Group>
-          {insufficient && (
-            <Alert
-              type="warning"
-              title="账户余额不足，请选择在线支付或先充值"
-              className="portal-notice"
-            />
-          )}
-          {!enabledChannels.length && !channels.loading && (
-            <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
-              本站暂未提供在线支付渠道。
-            </Typography.Paragraph>
-          )}
-        </div>
-      )}
-    </Modal>
+              <dl className="detail-grid">
+                <dt>商品</dt>
+                <dd>{order?.planName || intent.plan?.name || '余额充值'}</dd>
+                {!recharge &&
+                  (Number(breakdown?.discount) > 0 || Number(breakdown?.surplusAmount) > 0) && (
+                    <>
+                      <dt>套餐原价</dt>
+                      <dd>{money(Number(breakdown?.originalAmount ?? period?.price ?? amount))}</dd>
+                    </>
+                  )}
+                {Number(breakdown?.discount) > 0 && (
+                  <>
+                    <dt>优惠减免</dt>
+                    <dd>−{money(Number(breakdown?.discount))}</dd>
+                  </>
+                )}
+                {Number(breakdown?.surplusAmount) > 0 && (
+                  <>
+                    <dt>原套餐剩余价值折抵</dt>
+                    <dd>−{money(Number(breakdown?.surplusAmount))}</dd>
+                  </>
+                )}
+                {Number(breakdown?.surplusCredit) > 0 && (
+                  <>
+                    <dt>折抵余款转入余额</dt>
+                    <dd>{money(Number(breakdown?.surplusCredit))}</dd>
+                  </>
+                )}
+                {order && (
+                  <>
+                    <dt>订单号</dt>
+                    <dd>
+                      <CopyText value={order.number} />
+                    </dd>
+                    <dt>状态</dt>
+                    <dd>
+                      <OrderStatus value={order.status} />
+                    </dd>
+                    {order.status === 'pending' && order.expiresAt && (
+                      <>
+                        <dt>支付截止</dt>
+                        <dd>{date(order.expiresAt)}</dd>
+                      </>
+                    )}
+                  </>
+                )}
+                <dt>应付金额</dt>
+                <dd aria-live="polite">
+                  <strong>{quoting ? '计算中…' : quoteError ? '—' : money(amount)}</strong>
+                </dd>
+              </dl>
+              {breakdown?.purchaseType === 'change' && (
+                <MessageBar>
+                  <MessageBarBody>
+                    新套餐将在支付完成后立即生效，并重新计算期限和流量周期。
+                  </MessageBarBody>
+                </MessageBar>
+              )}
+              {needsQuote && (
+                <>
+                  <Field label="购买选项">
+                    <RadioGroup
+                      disabled={busy}
+                      value={periodId}
+                      onChange={(_, d) => {
+                        setPeriodId(d.value)
+                        requestId.current = crypto.randomUUID()
+                      }}
+                    >
+                      {periods.map((item) => (
+                        <Radio
+                          key={item.id}
+                          value={item.id}
+                          label={periodLabel(item) + ' · ' + money(Number(item.price))}
+                        />
+                      ))}
+                    </RadioGroup>
+                  </Field>
+                  <Field label="优惠码（可选）">
+                    <Input
+                      value={coupon}
+                      disabled={busy}
+                      onChange={(_, d) => {
+                        setCoupon(d.value)
+                        requestId.current = crypto.randomUUID()
+                      }}
+                    />
+                  </Field>
+                  {quoteError && (
+                    <MessageBar intent="error">
+                      <MessageBarBody>
+                        {quoteError}{' '}
+                        <Button size="small" onClick={retryQuote}>
+                          重试
+                        </Button>
+                      </MessageBarBody>
+                    </MessageBar>
+                  )}
+                </>
+              )}
+              {!settled && !zeroDue && (
+                <>
+                  <Field label="支付方式">
+                    <RadioGroup
+                      value={method}
+                      disabled={busy}
+                      onChange={(_, d) => setSelectedMethod(d.value)}
+                    >
+                      {!recharge && (
+                        <Radio
+                          value="wallet"
+                          label={
+                            '账户余额 ' +
+                            (wallet.loading
+                              ? '读取中…'
+                              : wallet.error
+                                ? '—'
+                                : money(wallet.balance))
+                          }
+                        />
+                      )}
+                      {enabledChannels.map((channel) => (
+                        <Radio key={channel.id} value={String(channel.id)} label={channel.name} />
+                      ))}
+                    </RadioGroup>
+                  </Field>
+                  {(channels.error || wallet.error) && (
+                    <MessageBar intent="warning">
+                      <MessageBarBody>
+                        {channels.error || wallet.error}{' '}
+                        <Button
+                          size="small"
+                          onClick={channels.error ? channels.reload : wallet.reload}
+                        >
+                          重试
+                        </Button>
+                      </MessageBarBody>
+                    </MessageBar>
+                  )}
+                  {insufficient && !wallet.error && (
+                    <MessageBar intent="warning">
+                      <MessageBarBody>
+                        {enabledChannels.length
+                          ? '账户余额不足，请选择在线支付或先充值'
+                          : '账户余额不足'}
+                      </MessageBarBody>
+                    </MessageBar>
+                  )}
+                  {!enabledChannels.length && !channels.loading && !channels.error && (
+                    <span className="muted">本站暂未提供在线支付渠道。</span>
+                  )}
+                </>
+              )}
+            </div>
+          </DialogContent>
+          <DialogActions>
+            {!settled && (
+              <Button appearance="primary" disabled={disabled} onClick={() => void proceed()}>
+                {busy
+                  ? '处理中…'
+                  : zeroDue
+                    ? '立即开通'
+                    : method === 'wallet'
+                      ? '余额支付'
+                      : '立即支付'}
+              </Button>
+            )}
+            <Button onClick={onClose} disabled={busy}>
+              {settled ? '关闭' : order ? '稍后支付' : '取消'}
+            </Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
   )
 }

@@ -1,8 +1,9 @@
-import { App, Button, Form, Modal, Spin } from 'antd'
-import { SettingOutlined } from '@ant-design/icons'
+import { useFeedback } from './useFeedback'
+import { Button } from '@fluentui/react-components'
+import { Settings20Regular } from '@fluentui/react-icons'
 import { useState } from 'react'
-import { errorText, pluginResourceTarget, rpc, type Resource } from '../api'
-import { Fields, formValues, serialize } from './Fields'
+import { errorText, pluginResourceTarget, rpc, useRpc, type Resource, type Row } from '../api'
+import { ResourceDrawer } from './ResourceDrawer'
 
 export function ResourceSettings({
   settings,
@@ -13,73 +14,53 @@ export function ResourceSettings({
   pluginId: string
   onSaved: () => void
 }) {
-  const { message } = App.useApp()
+  const { notify } = useFeedback()
   const [open, setOpen] = useState(false)
-  const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [form] = Form.useForm()
-  async function show() {
-    setOpen(true)
-    setLoading(true)
-    form.resetFields()
-    try {
-      const call = pluginResourceTarget(pluginId, settings.endpoint, 'get')
-      form.setFieldsValue(formValues(settings.fields, await rpc(call.target, call.input)))
-    } catch (error) {
-      message.error(errorText(error))
-      setOpen(false)
-    } finally {
-      setLoading(false)
-    }
-  }
-  async function save() {
-    let values
-    try {
-      values = await form.validateFields()
-    } catch {
-      return
-    }
+  const read = pluginResourceTarget(pluginId, settings.endpoint, 'get')
+  const { data, loading, error, reload } = useRpc<Row>(open ? read.target : null, read.input)
+  async function save(values: Row) {
     setSaving(true)
     try {
-      const call = pluginResourceTarget(
-        pluginId,
-        settings.endpoint,
-        'update',
-        serialize(settings.fields, values),
-      )
+      const call = pluginResourceTarget(pluginId, settings.endpoint, 'update', values)
       await rpc(call.target, call.input)
-      message.success('已保存')
+      notify('success', '已保存')
       setOpen(false)
       onSaved()
     } catch (error) {
-      message.error(errorText(error))
+      notify('error', errorText(error))
     } finally {
       setSaving(false)
     }
   }
   return (
     <>
-      <Button icon={<SettingOutlined />} onClick={() => void show()}>
+      <Button
+        icon={<Settings20Regular />}
+        onClick={() => {
+          reload()
+          setOpen(true)
+        }}
+      >
         {settings.title}
       </Button>
-      <Modal
-        title={settings.title}
-        open={open}
-        forceRender
-        width={520}
-        okText="保存"
-        cancelText="取消"
-        onCancel={() => setOpen(false)}
-        onOk={() => void save()}
-        confirmLoading={saving}
-        okButtonProps={{ disabled: loading }}
-      >
-        <Spin spinning={loading}>
-          <Form form={form} layout="vertical">
-            <Fields fields={settings.fields} pluginId={pluginId} />
-          </Form>
-        </Spin>
-      </Modal>
+      {open && error ? (
+        <span role="alert" className="danger">
+          {error}
+        </span>
+      ) : (
+        <ResourceDrawer
+          open={open}
+          title={settings.title}
+          pluginId={pluginId}
+          fields={settings.fields}
+          busy={saving}
+          loading={loading}
+          row={data}
+          onClose={() => setOpen(false)}
+          onSubmit={save}
+        />
+      )}
     </>
   )
 }

@@ -3,6 +3,7 @@ package server
 import (
 	"database/sql"
 	"encoding/json"
+	"github.com/MoeClub-Open/PxBoard/internal/plugins"
 	"github.com/MoeClub-Open/PxBoard/internal/store"
 	"github.com/MoeClub-Open/PxBoard/pkg/plugin"
 	"golang.org/x/crypto/bcrypt"
@@ -139,28 +140,18 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		plugin.JSON(w, true)
 	}
 }
-func (s *Server) publicAuth(r *http.Request) ([]plugin.AuthForm, []string, bool) {
-	mode := s.Store.Setting("mode", "personal")
+func (s *Server) publicAuth(r *http.Request, all []plugins.Installed, mode string) ([]plugin.AuthForm, []string, bool) {
 	forms := []plugin.AuthForm{}
 	extensions := []string{}
 	passwordReset := false
-	all, _ := s.Plugins.List()
 	for _, p := range all {
 		if !p.Enabled || p.Error != "" {
 			continue
 		}
 		extensions = append(extensions, p.ID)
-		caps := map[string]bool{}
-		if len(p.Capabilities) > 0 {
-			res, e := s.Plugins.Call(r.Context(), p.ID, plugin.Request{Method: "GET", Path: "/_capabilities", Actor: plugin.Actor{Role: "service", Plugin: "core"}})
-			if e == nil && res.Status == 200 {
-				var data struct {
-					Data map[string]bool `json:"data"`
-				}
-				if json.Unmarshal(res.Body, &data) == nil {
-					caps = data.Data
-				}
-			}
+		var caps map[string]bool
+		if slices.Contains(p.Capabilities, "auth.password-reset") || slices.ContainsFunc(p.Auth, func(form plugin.AuthForm) bool { return form.Capability != "" }) {
+			caps = s.pluginCapabilities(r, p.ID)
 		}
 		if caps["auth.password-reset"] {
 			passwordReset = true
@@ -193,7 +184,8 @@ func (s *Server) publicAuth(r *http.Request) ([]plugin.AuthForm, []string, bool)
 
 func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 	mode := s.Store.Setting("mode", "personal")
-	forms, extensions, passwordReset := s.publicAuth(r)
+	all, _ := s.Plugins.List()
+	forms, extensions, passwordReset := s.publicAuth(r, all, mode)
 	state := s.modeState()
 	w.Header().Set("Cache-Control", "no-store")
 	plugin.JSON(w, plugin.Record{"initialized": s.initialized(), "name": s.Store.Setting("name", "PxBoard"), "mode": mode, "requestedMode": state.RequestedMode, "needsModeSetup": state.Phase != "ready", "extensions": extensions, "registration": forms, "passwordReset": passwordReset, "adminEntry": s.isAdminEntry(r.URL.Query().Get("entry"))})

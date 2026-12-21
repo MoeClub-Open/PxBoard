@@ -47,12 +47,12 @@ func (s *Server) siteDocument(r *http.Request, content bool) publicDocument {
 	if !doc.Initialized {
 		return doc
 	}
-	forms, _, _ := s.publicAuth(r)
-	doc.RegistrationOpen = len(forms) > 0
 	all, err := s.Plugins.List()
 	if err != nil {
 		return doc
 	}
+	forms, _, _ := s.publicAuth(r, all, doc.Mode)
+	doc.RegistrationOpen = len(forms) > 0
 	for _, entry := range all {
 		provider := entry.Site
 		if !entry.Enabled || entry.Error != "" || provider == nil || len(provider.Modes) > 0 && !slices.Contains(provider.Modes, doc.Mode) {

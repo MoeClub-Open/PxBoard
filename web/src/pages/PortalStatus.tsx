@@ -1,17 +1,46 @@
 import { useState } from 'react'
-import { Alert, Button, Empty, Input, Space, Table, Tag } from 'antd'
-import { ReloadOutlined } from '@ant-design/icons'
-import { useRpc } from '../api'
-import type { Row } from '../api'
+import { Badge, type BadgeProps } from '@fluentui/react-components'
+import { ResourceBar, ResourceList, type ListColumn } from '../components/ResourceList'
+import { useRpc, type Row } from '../api'
 import { useSession } from '../context'
 
-const states: Record<string, { label: string; color: string }> = {
-  online: { label: '在线', color: 'success' },
-  offline: { label: '离线', color: 'error' },
-  never: { label: '未接入', color: 'default' },
-  disabled: { label: '已停用', color: 'default' },
+const states: Record<string, [string, BadgeProps['color']]> = {
+  online: ['在线', 'success'],
+  offline: ['离线', 'danger'],
+  never: ['未接入', 'subtle'],
+  disabled: ['已停用', 'subtle'],
 }
-
+// Display only plugin-selected metrics. An omitted display configuration reveals no optional columns.
+const metrics: ListColumn[] = [
+  { key: 'region', label: '地区', render: (row) => row.region || '—' },
+  {
+    key: 'status',
+    label: '状态',
+    render: (row) => (
+      <Badge appearance="tint" color={states[row.status]?.[1]}>
+        {states[row.status]?.[0] || row.status}
+      </Badge>
+    ),
+  },
+  { key: 'nodeCount', label: '运行节点' },
+  ...[
+    ['cpuPercent', 'CPU'],
+    ['memoryPercent', '内存'],
+    ['diskPercent', '磁盘'],
+    ['swapPercent', '交换空间'],
+  ].map(([key, label]) => ({
+    key,
+    label,
+    render: (row: Row) => (typeof row[key] === 'number' ? row[key].toFixed(1) + '%' : '—'),
+  })),
+  { key: 'onlineAccounts', label: '在线账户' },
+  {
+    key: 'lastSeen',
+    label: '最近心跳',
+    render: (row) =>
+      row.lastSeen ? new Date(row.lastSeen).toLocaleString('zh-CN', { hour12: false }) : '尚未上报',
+  },
+]
 export default function PortalStatus() {
   const { me } = useSession()
   const status = useRpc<Row[]>(
@@ -21,142 +50,52 @@ export default function PortalStatus() {
   )
   const display = useRpc<{ fields: string[] }>('nodes/status.display')
   const [search, setSearch] = useState('')
-  const rows = status.data || []
-  const visible = rows.filter((server) =>
-    `${server.name} ${server.region || ''}`.toLowerCase().includes(search.toLowerCase()),
+  const rows = status.data ?? []
+  const needle = search.trim().toLowerCase()
+  const visible = rows.filter((row) =>
+    (row.name + ' ' + (row.region || '')).toLowerCase().includes(needle),
   )
-  const online = rows.filter((server) => server.status === 'online').length
-  const fields = display.data?.fields || []
-
+  const fields = new Set(display.data?.fields)
+  const counts: [string, number][] = [['服务器', rows.length]]
+  if (fields.has('status')) {
+    // Never connected and disabled servers have their own heartbeat states.
+    const totals = new Map<string, number>()
+    for (const { status } of rows) totals.set(status, (totals.get(status) ?? 0) + 1)
+    for (const [key, [label]] of Object.entries(states)) {
+      const value = totals.get(key) ?? 0
+      if (value || key === 'online' || key === 'offline') counts.push([label, value])
+    }
+  }
   return (
     <>
-      <div className="page-heading">
-        <div className="page-heading-title">
-          <h1>服务器状态</h1>
-          <div className="metric-pills">
-            <span className="metric-pill">
-              <span>可用</span>
-              <strong>{status.data ? rows.length : '—'}</strong>
-            </span>
-            {fields.includes('status') && (
-              <>
-                <span className="metric-pill">
-                  <span>在线</span>
-                  <strong>{status.data ? online : '—'}</strong>
-                </span>
-                <span className="metric-pill">
-                  <span>离线</span>
-                  <strong>
-                    {status.data ? rows.filter((server) => server.status !== 'online').length : '—'}
-                  </strong>
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-        <Space wrap>
-          <Input.Search
-            placeholder="搜索服务器或地区"
-            allowClear
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            style={{ width: 220 }}
-          />
-          <Button icon={<ReloadOutlined />} onClick={status.reload}>
-            刷新
-          </Button>
-        </Space>
-      </div>
-      {(status.error || display.error) && (
-        <Alert
-          type="error"
-          title={status.error || display.error}
-          showIcon
-          action={
-            <Button
-              onClick={() => {
-                status.reload()
-                display.reload()
-              }}
-            >
-              重试
-            </Button>
-          }
-          className="portal-notice"
-        />
-      )}
-      <Table<Row>
-        rowKey="id"
-        size="small"
-        loading={status.loading || display.loading}
-        dataSource={visible}
-        scroll={{ x: 620 }}
-        pagination={{ pageSize: 12, showTotal: (total) => `共 ${total} 台服务器` }}
-        locale={{
-          emptyText: (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={search ? '没有匹配的服务器' : '暂无可查看的服务器'}
-            />
-          ),
+      <ResourceBar
+        title="服务器状态"
+        error={status.error || display.error}
+        refresh={() => {
+          status.reload()
+          display.reload()
         }}
-        columns={[
-          { title: '服务器', dataIndex: 'name' },
-          ...(fields.includes('region')
-            ? [{ title: '地区', dataIndex: 'region', render: (value: any) => value || '—' }]
-            : []),
-          ...(fields.includes('status')
-            ? [
-                {
-                  title: '状态',
-                  dataIndex: 'status',
-                  render: (value: any) => (
-                    <Tag color={states[value]?.color}>{states[value]?.label || value}</Tag>
-                  ),
-                },
-              ]
-            : []),
-          ...(fields.includes('nodeCount')
-            ? [
-                {
-                  title: '运行节点',
-                  dataIndex: 'nodeCount',
-                  render: (value: any) => value ?? '—',
-                },
-              ]
-            : []),
-          ...[
-            ['cpuPercent', 'CPU'],
-            ['memoryPercent', '内存'],
-            ['diskPercent', '磁盘'],
-            ['swapPercent', '交换空间'],
-          ]
-            .filter(([key]) => fields.includes(key))
-            .map(([key, title]) => ({
-              title,
-              dataIndex: key,
-              render: (value: any) => (typeof value === 'number' ? `${value.toFixed(1)}%` : '—'),
-            })),
-          ...(fields.includes('onlineAccounts')
-            ? [
-                {
-                  title: '在线账户',
-                  dataIndex: 'onlineAccounts',
-                  render: (value: any) => value ?? '—',
-                },
-              ]
-            : []),
-          ...(fields.includes('lastSeen')
-            ? [
-                {
-                  title: '最近心跳',
-                  dataIndex: 'lastSeen',
-                  render: (value: any) =>
-                    value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '尚未上报',
-                },
-              ]
-            : []),
-        ]}
+        search={search}
+        onSearch={setSearch}
+        placeholder="搜索服务器或地区"
+        metrics={
+          <div className="metric-pills">
+            {counts.map(([label, value]) => (
+              <span key={label} className="metric-pill">
+                <span>{label}</span>
+                <strong>{status.data ? value : '—'}</strong>
+              </span>
+            ))}
+          </div>
+        }
+      />
+      <ResourceList
+        key={needle}
+        title="服务器状态"
+        rows={visible}
+        loading={status.loading || display.loading}
+        empty={needle ? '没有匹配的服务器' : '暂无可查看的服务器'}
+        columns={[{ key: 'name', label: '服务器' }, ...metrics.filter((c) => fields.has(c.key))]}
       />
     </>
   )

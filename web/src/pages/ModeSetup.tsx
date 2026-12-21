@@ -1,22 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { ArrowClockwise20Regular, CheckmarkCircle20Regular } from '@fluentui/react-icons'
+import { SetupSteps } from '../components/SetupSteps'
 import {
-  Alert,
-  Collapse,
-  Steps,
-  App,
   Button,
-  Form,
   Input,
-  Progress,
   Radio,
   Select,
-  Space,
-  Spin,
-  Tag,
-  Typography,
-} from 'antd'
-import { CheckCircleOutlined, LoadingOutlined, ReloadOutlined } from '@ant-design/icons'
+  Spinner,
+  Badge,
+  Field,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  MessageBarTitle,
+  ProgressBar,
+  RadioGroup,
+} from '@fluentui/react-components'
+import { useFeedback } from '../components/useFeedback'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { errorText, rpc } from '../api'
 import type { Row, User } from '../api'
 import { adminRoot } from '../adminPath'
@@ -61,11 +62,11 @@ const pluginNames: Record<string, string> = {
   notifications: '邮件通知',
 }
 const statusLabels = {
-  installing: ['安装中', 'processing'],
-  pending: ['等待安装', 'default'],
-  installed: ['正在启用', 'processing'],
+  installing: ['安装中', 'brand'],
+  pending: ['等待安装', 'subtle'],
+  installed: ['正在启用', 'brand'],
   ready: ['已就绪', 'success'],
-  failed: ['安装失败', 'error'],
+  failed: ['安装失败', 'danger'],
 } as const
 
 export default function ModeSetup({
@@ -80,26 +81,26 @@ export default function ModeSetup({
   useBrandTitle(onboarding ? '初始化' : '使用方式')
   const { me } = useSession()
   const readyCallback = useRef(onReady)
-  readyCallback.current = onReady
+  useEffect(() => {
+    readyCallback.current = onReady
+  }, [onReady])
   const [state, setState] = useState<ModeState>()
   const [sources, setSources] = useState<Row[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [form] = Form.useForm()
-  const mode = Form.useWatch('mode', form)
-  const sourceId = Form.useWatch('sourceId', form)
-  const watchedSourceUrl = Form.useWatch('sourceUrl', form)
-  const { message } = App.useApp()
+  const [mode, setMode] = useState(initialMode || 'personal')
+  const [sourceId, setSourceId] = useState('custom')
+  const [sourceUrl, setSourceUrl] = useState('')
+  const { notify } = useFeedback()
   const navigate = useNavigate()
   const load = useCallback(async () => {
     const result = await rpc<ModeState>('core/mode.get')
     setState(result)
     setError('')
-    if (!form.getFieldValue('mode')) form.setFieldValue('mode', result.requestedMode || result.mode)
-    if (!form.getFieldValue('sourceUrl')) form.setFieldValue('sourceUrl', result.sourceUrl)
+    setSourceUrl((old) => old || result.sourceUrl)
     return result
-  }, [form])
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -115,7 +116,9 @@ export default function ModeSetup({
             : 'custom',
           sourceUrl: result.sourceUrl,
         }
-        form.setFieldsValue(values)
+        setMode(values.mode)
+        setSourceId(values.sourceId || 'custom')
+        setSourceUrl(values.sourceUrl || '')
         if (result.phase === 'needs_install') void install(values)
       })
       .catch((e) => {
@@ -127,7 +130,7 @@ export default function ModeSetup({
     return () => {
       active = false
     }
-  }, [form, initialMode])
+  }, [initialMode])
 
   useEffect(() => {
     if (state?.phase !== 'installing') return
@@ -165,7 +168,7 @@ export default function ModeSetup({
       const target = path === 'admin' ? adminRoot(await rpc<User>('core/account.me')) : path
       navigate(target, { replace: true })
     } catch (e) {
-      message.error(errorText(e))
+      notify('error', errorText(e))
     } finally {
       setBusy(false)
     }
@@ -180,14 +183,14 @@ export default function ModeSetup({
         </header>
         <main className="onboarding-card">
           <div className="page-loading">
-            <Spin />
+            <Spinner />
           </div>
         </main>
       </div>
     )
   const installing = state?.phase === 'installing'
   const sameSource =
-    sourceId === 'custom' ? watchedSourceUrl === state?.sourceUrl : sourceId === state?.sourceId
+    sourceId === 'custom' ? sourceUrl === state?.sourceUrl : sourceId === state?.sourceId
   const ready = state?.phase === 'ready' && state.mode === mode && sameSource
   const completed = state?.plugins.filter((plugin) => plugin.status === 'ready').length || 0
   const total = state?.plugins.length || 0
@@ -209,102 +212,88 @@ export default function ModeSetup({
         <div className="page-heading">
           <h1>{onboarding ? '安装所选功能' : '使用方式与功能安装'}</h1>
         </div>
-        {onboarding && (
-          <Steps
-            size="small"
-            progressDot
-            current={0}
-            items={[{ title: '功能安装' }, { title: '站点信息' }, { title: '服务配置' }]}
-            className="setup-steps"
-          />
-        )}
+        {onboarding && <SetupSteps step={0} />}
         {error && (
-          <Alert
-            type="error"
-            title={error}
-            showIcon
-            className="page-notice"
-            action={
+          <MessageBar intent="error" className="page-notice">
+            <MessageBarBody>{error}</MessageBarBody>
+            <MessageBarActions>
               <Button onClick={() => void load().catch((e) => setError(errorText(e)))}>
                 重试连接
               </Button>
-            }
-          />
+            </MessageBarActions>
+          </MessageBar>
         )}
         {state?.phase === 'failed' && (
-          <Alert
-            type="error"
-            title="功能安装未完成"
-            description={state.error || state.message}
-            showIcon
-            className="page-notice"
-          />
+          <MessageBar intent="error">
+            <MessageBarBody>
+              <MessageBarTitle>功能安装未完成</MessageBarTitle>
+              {state.error || state.message}
+            </MessageBarBody>
+          </MessageBar>
         )}
-        <Form
-          form={form}
-          initialValues={{ mode: initialMode || 'personal', sourceId: 'custom' }}
-          layout="vertical"
-          requiredMark={false}
-          onFinish={install}
-          disabled={installing || busy}
+        <form
+          className="editor-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!ready && !busy && !installing) void install({ mode, sourceId, sourceUrl })
+          }}
         >
-          <Form.Item
-            name="mode"
-            label="使用方式"
-            rules={[{ required: true, message: '请选择使用方式' }]}
-          >
-            <Radio.Group style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-              {modes.map((item) => (
-                <Radio.Button key={item.value} value={item.value}>
-                  {item.label}
-                </Radio.Button>
+          <Field label="使用方式" required>
+            <RadioGroup
+              layout="horizontal"
+              value={mode}
+              disabled={installing || busy}
+              onChange={(_, d) => setMode(d.value)}
+            >
+              {modes.map((m) => (
+                <Radio key={m.value} {...m} />
               ))}
-            </Radio.Group>
-          </Form.Item>
-          <Collapse
-            ghost
-            items={[
-              {
-                key: 'source',
-                label: '插件源设置',
-                children: (
-                  <>
-                    {' '}
-                    {sources.length > 0 && (
-                      <Form.Item name="sourceId" label="插件源">
-                        <Select
-                          options={[
-                            ...sources.map((source) => ({ label: source.name, value: source.id })),
-                            { label: '使用其他插件源', value: 'custom' },
-                          ]}
-                        />
-                      </Form.Item>
-                    )}
-                    {(sourceId === 'custom' || !sources.length) && (
-                      <Form.Item
-                        name="sourceUrl"
-                        label="插件源地址"
-                        rules={[{ required: true, type: 'url', message: '请输入插件源地址' }]}
-                      >
-                        <Input placeholder="https://plugins.example.com/index.json" />
-                      </Form.Item>
-                    )}
-                  </>
-                ),
-              },
-            ]}
-          />
+            </RadioGroup>
+          </Field>
+          <details>
+            <summary>插件源设置</summary>
+            <div className="dialog-fields">
+              {!!sources.length && (
+                <Field label="插件源">
+                  <Select
+                    value={sourceId}
+                    disabled={installing || busy}
+                    onChange={(_, d) => setSourceId(d.value)}
+                  >
+                    {sources.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                    <option value="custom">使用其他插件源</option>
+                  </Select>
+                </Field>
+              )}
+              {sourceId === 'custom' && (
+                <Field required label="插件源地址">
+                  <Input
+                    type="url"
+                    required
+                    disabled={installing || busy}
+                    placeholder="https://plugins.example.com/index.json"
+                    value={sourceUrl}
+                    onChange={(_, d) => setSourceUrl(d.value)}
+                  />
+                </Field>
+              )}
+            </div>
+          </details>
           {!ready && (
             <Button
-              type="primary"
-              htmlType="submit"
-              loading={busy || installing}
-              icon={state?.phase === 'failed' ? <ReloadOutlined /> : undefined}
+              appearance="primary"
+              type="submit"
+              disabled={busy || installing}
+              icon={state?.phase === 'failed' ? <ArrowClockwise20Regular /> : undefined}
             >
               {installing ? '正在安装功能' : state?.phase === 'failed' ? '重新安装' : '安装并启用'}
             </Button>
           )}
-        </Form>
+        </form>
         {!!total && (
           <section className="resource-section" style={{ marginTop: 16 }}>
             <div className="table-toolbar">
@@ -313,41 +302,41 @@ export default function ModeSetup({
                 {completed} / {total} 已就绪
               </span>
             </div>
-            <Progress
-              percent={Math.round((completed / total) * 100)}
-              status={state?.phase === 'failed' ? 'exception' : ready ? 'success' : 'active'}
+            <ProgressBar
+              aria-label="安装进度"
+              max={total}
+              value={completed}
+              color={state?.phase === 'failed' ? 'error' : ready ? 'success' : 'brand'}
             />
             <div className="data-list">
               {state?.plugins.map((plugin) => (
                 <div className="data-row" key={plugin.id}>
-                  <Space size={8}>
+                  <div className="row-commands">
                     {plugin.status === 'ready' ? (
-                      <CheckCircleOutlined className="success" />
+                      <CheckmarkCircle20Regular className="success" />
                     ) : plugin.status === 'installed' || plugin.status === 'installing' ? (
-                      <LoadingOutlined />
+                      <Spinner size="tiny" />
                     ) : null}
                     <span>{plugin.name || pluginNames[plugin.id] || plugin.id}</span>
-                  </Space>
-                  <Space size={8}>
-                    {plugin.error && (
-                      <Typography.Text type="danger">{plugin.error}</Typography.Text>
-                    )}
-                    <Tag color={statusLabels[plugin.status][1]}>
+                  </div>
+                  <div className="row-commands">
+                    {plugin.error && <span className="danger">{plugin.error}</span>}
+                    <Badge appearance="tint" color={statusLabels[plugin.status][1]}>
                       {statusLabels[plugin.status][0]}
-                    </Tag>
-                  </Space>
+                    </Badge>
+                  </div>
                 </div>
               ))}
             </div>
           </section>
         )}
         {ready && (
-          <Space wrap style={{ marginTop: 16 }}>
-            <Button type="primary" loading={busy} onClick={() => void enter('/user')}>
+          <div className="row-commands" style={{ marginTop: 16 }}>
+            <Button appearance="primary" disabled={busy} onClick={() => void enter('/user')}>
               进入用户前台
             </Button>
             <Button onClick={() => void enter('admin')}>配置站点</Button>
-          </Space>
+          </div>
         )}
       </main>
     </div>

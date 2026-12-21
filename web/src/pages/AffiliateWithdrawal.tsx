@@ -1,6 +1,8 @@
+import { Field, Input, MessageBar, MessageBarBody, Textarea } from '@fluentui/react-components'
+import { useFeedback } from '../components/useFeedback'
+import { PanelDialog } from '../components/Feedback'
 import { useCurrency } from '../currency'
 import { useRef, useState } from 'react'
-import { Alert, App, Button, Descriptions, Flex, Form, Input, InputNumber, Modal } from 'antd'
 import { errorText, rpc } from '../api'
 
 export type Method = 'wallet' | 'cash'
@@ -22,7 +24,7 @@ export default function AffiliateWithdrawal({
   onSubmitted: () => void
 }) {
   const { money, currencyName, currencySymbol } = useCurrency()
-  const { message } = App.useApp()
+  const { notify } = useFeedback()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const wallet = method === 'wallet'
@@ -58,8 +60,8 @@ export default function AffiliateWithdrawal({
       })
       onClose()
       onSubmitted()
-      if (wallet && result.status !== 'approved') message.info('正在转入余额，请稍后查看')
-      else message.success(wallet ? '已转入余额' : '提现申请已提交，等待审核')
+      if (wallet && result.status !== 'approved') notify('info', '正在转入余额，请稍后查看')
+      else notify('success', wallet ? '已转入余额' : '提现申请已提交，等待审核')
     } catch (e) {
       setError(errorText(e))
     } finally {
@@ -67,77 +69,63 @@ export default function AffiliateWithdrawal({
       setBusy(false)
     }
   }
+  function changed() {
+    requestId.current = crypto.randomUUID()
+    setError('')
+  }
   return (
-    <Modal
-      open
+    <PanelDialog
       title={wallet ? '转入余额' : '申请提现'}
-      onCancel={busy ? undefined : onClose}
-      closable={!busy}
-      maskClosable={!busy}
-      footer={null}
-      destroyOnHidden
+      close={onClose}
+      busy={busy}
+      accept={wallet ? '确认转入' : '提交申请'}
+      cancel="取消"
+      submit={(values) => {
+        if (!wallet && !values.payoutAccount?.trim()) {
+          setError('请填写收款方式、账户和收款人')
+          return
+        }
+        return submit({ amount: values.amount, payoutAccount: values.payoutAccount })
+      }}
     >
-      {error && <Alert type="error" title={error} showIcon className="portal-notice" />}
-      <Descriptions
-        size="small"
-        column={1}
-        items={[
-          { key: 'available', label: '可用佣金', children: money(available) },
-          {
-            key: 'process',
-            label: '处理方式',
-            children: wallet ? '直接计入账户余额' : '审核通过后安排打款',
-          },
-        ]}
-      />
-      <Form
-        initialValues={{ amount: (Math.max(0, available) / 100).toFixed(2) }}
-        layout="vertical"
-        disabled={busy}
-        onValuesChange={() => {
-          requestId.current = crypto.randomUUID()
-          setError('')
-        }}
-        onFinish={(values) => void submit(values)}
-        style={{ marginTop: 12 }}
-      >
-        <Form.Item
+      {error && (
+        <MessageBar intent="error">
+          <MessageBarBody>{error}</MessageBarBody>
+        </MessageBar>
+      )}
+      <dl className="detail-grid">
+        <dt>可用佣金</dt>
+        <dd>{money(available)}</dd>
+        <dt>处理方式</dt>
+        <dd>{wallet ? '直接计入账户余额' : '审核通过后安排打款'}</dd>
+      </dl>
+      <Field required label={(wallet ? '转入金额' : '申请金额') + '（' + currencyName + '）'}>
+        <Input
           name="amount"
-          label={`${wallet ? '转入金额' : '申请金额'}（${currencyName}）`}
-          rules={[{ required: true, message: wallet ? '请输入转入金额' : '请输入申请金额' }]}
-        >
-          <InputNumber<string>
-            stringMode
-            precision={2}
-            min={wallet ? '0.01' : '1'}
-            max={(available / 100).toFixed(2)}
-            prefix={currencySymbol}
-            style={{ width: '100%' }}
-          />
-        </Form.Item>
-        {method === 'cash' && (
-          <Form.Item
+          type="number"
+          disabled={busy}
+          required
+          onChange={changed}
+          defaultValue={(Math.max(0, available) / 100).toFixed(2)}
+          contentBefore={currencySymbol}
+          min={minimum / 100}
+          max={available / 100}
+          step={0.01}
+        />
+      </Field>
+      {!wallet && (
+        <Field label="收款方式与账户" required>
+          <Textarea
             name="payoutAccount"
-            label="收款方式与账户"
-            rules={[{ required: true, whitespace: true, message: '请填写收款方式、账户和收款人' }]}
-          >
-            <Input.TextArea
-              rows={3}
-              placeholder="支付宝 / 银行卡及收款人"
-              maxLength={500}
-              showCount
-            />
-          </Form.Item>
-        )}
-        <Flex justify="flex-end" gap={8}>
-          <Button disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button type="primary" htmlType="submit" loading={busy}>
-            {wallet ? '确认转入' : '提交申请'}
-          </Button>
-        </Flex>
-      </Form>
-    </Modal>
+            required
+            disabled={busy}
+            onChange={changed}
+            rows={3}
+            placeholder="支付宝 / 银行卡及收款人"
+            maxLength={500}
+          />
+        </Field>
+      )}
+    </PanelDialog>
   )
 }

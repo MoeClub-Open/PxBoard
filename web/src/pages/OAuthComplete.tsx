@@ -1,6 +1,15 @@
+import {
+  Button,
+  Field,
+  Input,
+  MessageBar,
+  MessageBarBody,
+  Spinner,
+} from '@fluentui/react-components'
+import { PasswordInput } from '../components/PasswordInput'
+import { submitFields } from '../components/formSubmit'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Alert, Button, Form, Input, Spin, Typography } from 'antd'
 import { AppearanceButton } from '../appearance'
 import { Brand } from '../components/Brand'
 import { oauthFlowKey } from '../components/OAuthButtons'
@@ -10,7 +19,7 @@ import type { User } from '../api'
 import { loginDestination } from '../adminPath'
 import { oauthDestination } from '../nativeAuthorization'
 
-export default function OAuthComplete({ onLogin }: { onLogin: () => Promise<void> }) {
+export default function OAuthComplete({ onLogin }: { onLogin: () => Promise<User> }) {
   const navigate = useNavigate()
   const started = useRef(false)
   const completed = useRef<{ redirectPath: string } | null>(null)
@@ -73,9 +82,8 @@ export default function OAuthComplete({ onLogin }: { onLogin: () => Promise<void
           })
         }
       }
-      if (callback.mode !== 'bind') await onLogin()
+      const user = callback.mode === 'bind' ? await rpc<User>('core/account.me') : await onLogin()
       sessionStorage.removeItem(oauthFlowKey)
-      const user = await rpc<User>('core/account.me')
       const redirect =
         callback.mode === 'bind'
           ? '/user/account'
@@ -134,72 +142,72 @@ export default function OAuthComplete({ onLogin }: { onLogin: () => Promise<void
       </header>
       <main className="auth-form">
         <h1>
-          {callback.mode === 'bind'
-            ? '绑定登录方式'
-            : callback.mode === 'register' && !loginTicket.current
-              ? '完成注册'
-              : '正在登录'}
+          {callback.mode === 'bind' ? '绑定登录方式' : registration ? '完成注册' : '正在登录'}
         </h1>
-        {busy && !mfa && <Spin />}
+        {busy && !mfa && <Spinner />}
         {nativeDone && (
-          <Alert
-            type="success"
-            title="第三方账号授权已提交，请返回客户端完成绑定"
-            showIcon
-            className="page-notice"
-          />
+          <MessageBar intent="success" className="page-notice">
+            <MessageBarBody>第三方账号授权已提交，请返回客户端完成绑定</MessageBarBody>
+          </MessageBar>
         )}
-        {error && <Alert type="error" title={error} showIcon className="page-notice" />}
-        {registration && !loginTicket.current && (
+        {error && (
+          <MessageBar intent="error" className="page-notice">
+            <MessageBarBody>{error}</MessageBarBody>
+          </MessageBar>
+        )}
+        {registration && (
           <>
-            <Typography.Paragraph type="secondary">
+            <p className="muted">
               {registration.providerName}
               {registration.displayName && ` · ${registration.displayName}`}
-            </Typography.Paragraph>
-            <Form layout="vertical" onFinish={register} requiredMark={false}>
-              <Form.Item
-                name="email"
-                label="邮箱"
-                rules={[{ required: true, type: 'email', message: '请输入有效邮箱' }]}
-              >
-                <Input type="email" autoComplete="email" />
-              </Form.Item>
-              <Form.Item
-                name="password"
-                label="登录密码"
-                rules={[{ required: true, min: 10, message: '密码至少 10 位' }]}
-              >
-                <Input.Password autoComplete="new-password" />
-              </Form.Item>
-              <Button type="primary" block htmlType="submit" loading={busy}>
+            </p>
+            <form
+              className="editor-form"
+              onSubmit={(event) =>
+                submitFields(({ email, password }) => register({ email, password }))(event)
+              }
+            >
+              <Field label="邮箱" required>
+                <Input name="email" required type="email" autoComplete="email" />
+              </Field>
+              <Field label="登录密码" required>
+                <PasswordInput
+                  name="password"
+                  minLength={10}
+                  required
+                  autoComplete="new-password"
+                />
+              </Field>
+              <Button appearance="primary" type="submit" disabled={busy}>
                 创建账户并登录
               </Button>
-            </Form>
+            </form>
           </>
         )}
         {mfa && (
-          <Form layout="vertical" onFinish={(values) => complete(values.code)}>
-            <Form.Item
-              name="code"
-              label="动态验证码"
-              rules={[{ required: true, len: 6, message: '请输入 6 位验证码' }]}
-            >
-              <Input autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={6} />
-            </Form.Item>
-            <Button type="primary" block htmlType="submit" loading={busy}>
+          <form
+            className="editor-form"
+            onSubmit={(event) => submitFields((values) => complete(values.code))(event)}
+          >
+            <Field label="动态验证码" required>
+              <Input
+                name="code"
+                minLength={6}
+                required
+                autoFocus
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+              />
+            </Field>
+            <Button appearance="primary" type="submit" disabled={busy}>
               完成登录
             </Button>
-          </Form>
+          </form>
         )}
-        {!busy &&
-          !callback.nativeClient &&
-          error &&
-          !mfa &&
-          (completed.current || loginTicket.current || !registration) && (
-            <Button block onClick={() => void complete()}>
-              重试
-            </Button>
-          )}
+        {!busy && !callback.nativeClient && error && !mfa && !registration && (
+          <Button onClick={() => void complete()}>重试</Button>
+        )}
         {!busy && !callback.nativeClient && (
           <div className="auth-links">
             <Link to={callback.mode === 'bind' ? '/user/account' : '/login'}>

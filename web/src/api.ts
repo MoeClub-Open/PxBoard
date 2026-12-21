@@ -12,6 +12,25 @@ export interface User {
   mode: string
   adminPath?: string
 }
+export interface AuthProvider {
+  key: string
+  title: string
+  path: string
+  procedure?: string
+  fields: Field[]
+  query?: Record<string, string>
+}
+export interface AuthInfo {
+  initialized?: boolean
+  name?: string
+  mode?: string
+  requestedMode?: string
+  needsModeSetup?: boolean
+  extensions: string[]
+  registration: AuthProvider[]
+  passwordReset: boolean
+  adminEntry?: boolean
+}
 export interface Page {
   id: string
   title: string
@@ -111,13 +130,25 @@ export class ApiError extends Error {
   }
 }
 
+// Resource links and RPC targets use the same query rules. Explicit input wins.
+function targetInput(target: string, extra?: Row) {
+  const i = target.indexOf('?')
+  const input: Row = {}
+  if (i >= 0)
+    new URLSearchParams(target.slice(i + 1)).forEach((value, key) => {
+      if (value !== '') input[key] = value
+    })
+  for (const [key, value] of Object.entries(extra || {})) {
+    if (value !== undefined) input[key] = value
+  }
+  return { path: i < 0 ? target : target.slice(0, i), input }
+}
+
 function splitTarget(
   target: string,
   input?: Record<string, any>,
 ): { service: string; method: string; payload: Record<string, any> } {
-  const qIndex = target.indexOf('?')
-  const rawTarget = qIndex >= 0 ? target.slice(0, qIndex) : target
-  const search = qIndex >= 0 ? target.slice(qIndex + 1) : ''
+  const { path: rawTarget, input: payload } = targetInput(target, input)
   const slash = rawTarget.indexOf('/')
   if (slash <= 0 || slash === rawTarget.length - 1) {
     throw new Error(`无效的 RPC 目标：${target}`)
@@ -127,18 +158,6 @@ function splitTarget(
     .slice(slash + 1)
     .trim()
     .replaceAll('/', '.')
-  const payload: Record<string, any> = {}
-  if (search) {
-    const params = new URLSearchParams(search)
-    params.forEach((value, key) => {
-      if (value !== '') payload[key] = value
-    })
-  }
-  if (input) {
-    for (const [key, value] of Object.entries(input)) {
-      if (value !== undefined) payload[key] = value
-    }
-  }
   return { service, method, payload }
 }
 
@@ -148,21 +167,7 @@ export function pluginResourceTarget(
   verb?: string,
   extra?: Record<string, any>,
 ): { target: string; input: Record<string, any> } {
-  const qIndex = endpoint.indexOf('?')
-  const rawPath = qIndex >= 0 ? endpoint.slice(0, qIndex) : endpoint
-  const search = qIndex >= 0 ? endpoint.slice(qIndex + 1) : ''
-  const input: Record<string, any> = {}
-  if (search) {
-    const params = new URLSearchParams(search)
-    params.forEach((value, key) => {
-      if (value !== '') input[key] = value
-    })
-  }
-  if (extra) {
-    for (const [key, value] of Object.entries(extra)) {
-      if (value !== undefined) input[key] = value
-    }
-  }
+  const { path: rawPath, input } = targetInput(endpoint, extra)
   if (rawPath.startsWith('/')) {
     const resource = rawPath.replace(/^\/+|\/+$/g, '').replaceAll('/', '.')
     const method = verb ? `${resource}.${verb}` : resource
@@ -222,60 +227,54 @@ export function useRpc<T>(
   target: string | null,
   input?: Record<string, any>,
   pollIntervalSeconds = 0,
+  initialDelayMs = 0,
 ) {
-  const [data, setData] = useState<T | undefined>()
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const [result, setResult] = useState<{ key: string; version: number; data?: T; error: string }>()
   const [version, setVersion] = useState(0)
-  const serializedInput = input ? JSON.stringify(input) : ''
   const reload = useCallback(() => setVersion((v) => v + 1), [])
+  // A refresh keeps the current table mounted. A different route or query never reuses its rows.
+  const key = JSON.stringify([target, input])
+  const current = result?.key === key ? result : undefined
+  const loading = !!target && current?.version !== version
   useEffect(() => {
-    if (!target || !pollIntervalSeconds) return
+    if (!target) return
     const controller = new AbortController()
-    const parsedInput = serializedInput
-      ? (JSON.parse(serializedInput) as Record<string, any>)
-      : undefined
-    const timer = setInterval(() => {
-      if (!document.hidden)
-        rpc<T>(target, parsedInput, { signal: controller.signal })
-          .then((value) => {
-            if (!controller.signal.aborted) {
-              setData(value)
-              setError('')
-            }
-          })
-          .catch((e) => {
-            if (e.name !== 'AbortError') setError(e.message)
-          })
-    }, pollIntervalSeconds * 1000)
+    const { signal } = controller
+    const [, params] = JSON.parse(key)
+    let timer: ReturnType<typeof setTimeout>
+    // Schedule after completion so slow requests cannot overlap or overwrite a refresh.
+    async function load() {
+      try {
+        const value = await rpc<T>(target!, params, { signal })
+        if (!signal.aborted) setResult({ key, version, data: value, error: '' })
+      } catch (e) {
+        if (!signal.aborted)
+          setResult((previous) => ({
+            key,
+            version,
+            data: previous?.key === key ? previous.data : undefined,
+            error: errorText(e),
+          }))
+      } finally {
+        if (!signal.aborted) schedule()
+      }
+    }
+    function schedule() {
+      if (pollIntervalSeconds > 0)
+        timer = setTimeout(() => {
+          if (document.hidden) schedule()
+          else void load()
+        }, pollIntervalSeconds * 1000)
+    }
+    // Debounce input-driven requests and cancel them on the same lifecycle as polling.
+    if (initialDelayMs > 0) timer = setTimeout(load, initialDelayMs)
+    else void load()
     return () => {
-      clearInterval(timer)
+      clearTimeout(timer)
       controller.abort()
     }
-  }, [target, serializedInput, pollIntervalSeconds])
-  useEffect(() => {
-    if (!target) {
-      setLoading(false)
-      return
-    }
-    const controller = new AbortController()
-    const parsedInput = serializedInput
-      ? (JSON.parse(serializedInput) as Record<string, any>)
-      : undefined
-    setLoading(true)
-    setError('')
-    setData(undefined)
-    rpc<T>(target, parsedInput, { signal: controller.signal })
-      .then(setData)
-      .catch((e) => {
-        if (e.name !== 'AbortError') setError(e.message)
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    return () => controller.abort()
-  }, [target, serializedInput, version])
-  return { data, loading, error, reload }
+  }, [target, key, version, pollIntervalSeconds, initialDelayMs])
+  return { data: current?.data, loading, error: loading ? '' : current?.error || '', reload }
 }
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : '操作失败')
 export const absoluteURL = (value: string) => new URL(value, window.location.origin).toString()

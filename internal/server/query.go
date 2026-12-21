@@ -1,11 +1,12 @@
 package server
 
 import (
-	"encoding/json"
-	p "github.com/MoeClub-Open/PxBoard/pkg/plugin"
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/MoeClub-Open/PxBoard/internal/store"
+	p "github.com/MoeClub-Open/PxBoard/pkg/plugin"
 )
 
 func (s *Server) queryRuntime(w http.ResponseWriter, r *http.Request, actor p.Actor) {
@@ -79,33 +80,22 @@ func (s *Server) queryRuntime(w http.ResponseWriter, r *http.Request, actor p.Ac
 		}
 		where += " AND (" + strings.Join(fields, " OR ") + ")"
 	}
-	var total int
-	if bad(w, s.Store.DB.QueryRow("SELECT COUNT(*) FROM documents WHERE "+where, args...).Scan(&total)) {
-		return
-	}
-	args = append(args, b.Limit, b.Offset)
-	rows, e := s.Store.DB.Query("SELECT data FROM documents WHERE "+where+" ORDER BY id LIMIT ? OFFSET ?", args...)
+	rows, e := s.Store.DB.Query("SELECT data FROM documents WHERE "+where+" ORDER BY id LIMIT ? OFFSET ?", append(args, b.Limit, b.Offset)...)
 	if bad(w, e) {
 		return
 	}
-	defer rows.Close()
-	items := []p.Record{}
-	for rows.Next() {
-		var raw string
-		if bad(w, rows.Scan(&raw)) {
+	items, e := store.ReadDocuments(rows)
+	if bad(w, e) {
+		return
+	}
+	// A short page determines the total, except when the offset is past the end.
+	total := b.Offset + len(items)
+	if len(items) == b.Limit || (len(items) == 0 && b.Offset > 0) {
+		if bad(w, s.Store.DB.QueryRow("SELECT COUNT(*) FROM documents WHERE "+where, args...).Scan(&total)) {
 			return
 		}
-		var item p.Record
-		decoder := json.NewDecoder(strings.NewReader(raw))
-		decoder.UseNumber()
-		if bad(w, decoder.Decode(&item)) {
-			return
-		}
-		items = append(items, item)
 	}
-	if !bad(w, rows.Err()) {
-		p.JSON(w, p.Record{"items": items, "total": total})
-	}
+	p.JSON(w, p.Record{"items": items, "total": total})
 }
 
 var queryField = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)

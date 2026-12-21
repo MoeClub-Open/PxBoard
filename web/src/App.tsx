@@ -1,64 +1,60 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import {
+  Button,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  Spinner,
+} from '@fluentui/react-components'
+import { lazy, Suspense, useMemo, useCallback, useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { Alert, Button, Spin } from 'antd'
-import type { Plugin, User } from './api'
+import type { AuthInfo, Plugin, User } from './api'
 import { ApiError, configurationChanged, rpc, rpcBatch } from './api'
+import { BrandingProvider } from './branding'
+import { CurrencyProvider } from './currency'
+import { pluginPages } from './pluginPages'
 import { SessionContext } from './context'
-import SharedPluginPage, { PluginPageRoute } from './components/SharedPluginPage'
-import Shell from './components/Shell'
-import Auth, { Register, Reset } from './pages/Auth'
-import Overview from './pages/Overview'
-import Plugins from './pages/Plugins'
-import { Activity, Jobs, Settings, Users } from './pages/Core'
-import Account from './pages/Account'
-import ModeSetup from './pages/ModeSetup'
-import Setup from './pages/Setup'
 import { DocumentMetadata, usePublicSite } from './publicSite'
 import Storefront from './pages/Storefront'
-import type { AuthInfo } from './pages/Register'
-import OAuthComplete from './pages/OAuthComplete'
-import { BrowserAuthorization, NativeAuthorization } from './pages/NativeAuthorization'
 import { adminRoot, loginDestination } from './adminPath'
 import { loginTarget } from './nativeAuthorization'
 import { AppearanceButton, AppearanceProvider } from './appearance'
 
-const PersonalPortal = lazy(() => import('./pages/PersonalPortal'))
-const BusinessPortal = lazy(() => import('./pages/BusinessPortal'))
-
-const PortalSupport = lazy(() =>
-  import('./pages/PortalSupport').then((module) => ({ default: module.PortalSupport })),
+// Public visitors only need the authentication flow they actually enter.
+const Auth = lazy(() => import('./pages/Auth'))
+const Reset = lazy(() => import('./pages/Auth').then((m) => ({ default: m.Reset })))
+const OAuthComplete = lazy(() => import('./pages/OAuthComplete'))
+const BrowserAuthorization = lazy(() =>
+  import('./pages/NativeAuthorization').then((m) => ({ default: m.BrowserAuthorization })),
 )
+const NativeAuthorization = lazy(() =>
+  import('./pages/NativeAuthorization').then((m) => ({ default: m.NativeAuthorization })),
+)
+const Portal = lazy(() => import('./pages/Portal'))
+const Admin = lazy(() => import('./pages/Admin'))
+const Register = lazy(() => import('./pages/Register'))
+const Setup = lazy(() => import('./pages/Setup'))
+const ModeSetup = lazy(() => import('./pages/ModeSetup'))
 
-function Workspace() {
+function workspaceBatch(entry: string, signal?: AbortSignal) {
+  return rpcBatch(
+    [
+      { key: 'setup', service: 'core', method: 'setup.get', input: { entry } },
+      { key: 'user', service: 'core', method: 'account.me' },
+      { key: 'plugins', service: 'core', method: 'plugins.list' },
+    ],
+    { signal },
+  )
+}
+
+function useWorkspace() {
   const [me, setMe] = useState<User | null>(null)
   const [plugins, setPlugins] = useState<Plugin[]>([])
   const [initialized, setInitialized] = useState(true)
   const [site, setSite] = useState<AuthInfo | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [guestAdminPath, setGuestAdminPath] = useState('')
-  const location = useLocation()
-  const { data: publicDocument } = usePublicSite()
-  useEffect(() => {
-    if (me || !initialized) return
-    const path = location.pathname
-    let active = true
-    setGuestAdminPath('')
-    rpc<AuthInfo>('core/setup.get', { entry: path })
-      .then((info) => {
-        if (active && info.adminEntry) setGuestAdminPath(path)
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [me, initialized, location.pathname])
   const refresh = useCallback(async () => {
-    const batch = await rpcBatch([
-      { key: 'user', service: 'core', method: 'account.me' },
-      { key: 'plugins', service: 'core', method: 'plugins.list' },
-      { key: 'setup', service: 'core', method: 'setup.get' },
-    ])
+    const batch = await workspaceBatch(window.location.pathname)
     if (batch.setup?.status < 400 && batch.setup.data) {
       setSite(batch.setup.data as AuthInfo)
     }
@@ -77,17 +73,19 @@ function Workspace() {
     }
     setMe(batch.user.data as User)
     setPlugins((batch.plugins?.data as Plugin[]) || [])
+    return batch.user.data as User
   }, [])
   useEffect(() => {
     const expired = () => setMe(null)
     window.addEventListener('px:unauthenticated', expired)
     return () => window.removeEventListener('px:unauthenticated', expired)
   }, [])
+  const signedIn = !!me
   useEffect(() => {
     const update = () => {
-      if (me) void refresh().catch(() => {})
+      if (signedIn) void refresh().catch(() => {})
       else
-        void rpc<AuthInfo>('core/setup.get')
+        void rpc<AuthInfo>('core/setup.get', { entry: window.location.pathname })
           .then(setSite)
           .catch(() => {})
     }
@@ -104,17 +102,13 @@ function Workspace() {
       window.removeEventListener('focus', update)
       window.removeEventListener('storage', shared)
     }
-  }, [me?.id, refresh])
+  }, [signedIn, refresh])
   useEffect(() => {
-    let alive = true
+    const controller = new AbortController()
     ;(async () => {
       try {
-        const batch = await rpcBatch([
-          { key: 'setup', service: 'core', method: 'setup.get' },
-          { key: 'user', service: 'core', method: 'account.me' },
-          { key: 'plugins', service: 'core', method: 'plugins.list' },
-        ])
-        if (!alive) return
+        const batch = await workspaceBatch(window.location.pathname, controller.signal)
+        if (controller.signal.aborted) return
         if (batch.setup?.status >= 400 || !batch.setup?.data) {
           throw new Error(batch.setup?.error?.message || '连接服务器失败')
         }
@@ -126,15 +120,49 @@ function Workspace() {
           setPlugins((batch.plugins?.data as Plugin[]) || [])
         }
       } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : '连接服务器失败')
+        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '连接服务器失败')
       } finally {
-        if (alive) setLoading(false)
+        if (!controller.signal.aborted) setLoading(false)
       }
     })()
     return () => {
-      alive = false
+      controller.abort()
     }
-  }, [refresh])
+  }, [])
+  return { me, setMe, plugins, refresh, site, initialized, setInitialized, loading, error }
+}
+
+function Workspace() {
+  const state = useWorkspace()
+  return (
+    <BrandingProvider site={state.site}>
+      <CurrencyProvider enabled={!!state.site?.extensions.includes('commerce')}>
+        <WorkspaceRoutes {...state} />
+      </CurrencyProvider>
+    </BrandingProvider>
+  )
+}
+
+function WorkspaceRoutes({
+  me,
+  setMe,
+  plugins,
+  refresh,
+  site,
+  initialized,
+  setInitialized,
+  loading,
+  error,
+}: ReturnType<typeof useWorkspace>) {
+  const location = useLocation()
+  const base = me ? adminRoot(me) : ''
+  const adminPath = location.pathname === base || location.pathname.startsWith(base + '/')
+  const surface = adminPath ? 'admin' : 'portal'
+  const pages = useMemo(
+    () => pluginPages(plugins, me?.role ?? 'member', surface),
+    [plugins, me?.role, surface],
+  )
+  const { data: publicDocument } = usePublicSite()
   if (
     initialized &&
     location.pathname === '/' &&
@@ -144,18 +172,18 @@ function Workspace() {
   if (loading)
     return (
       <div className="full-loading">
-        <Spin size="large" />
+        <Spinner size="large" />
       </div>
     )
   if (error)
     return (
       <div className="full-loading">
-        <Alert
-          type="error"
-          title={error}
-          showIcon
-          action={<Button onClick={() => window.location.reload()}>重新连接</Button>}
-        />
+        <MessageBar intent="error">
+          <MessageBarBody>{error}</MessageBarBody>
+          <MessageBarActions>
+            <Button onClick={() => window.location.reload()}>重新连接</Button>
+          </MessageBarActions>
+        </MessageBar>
       </div>
     )
   if (!initialized)
@@ -181,17 +209,17 @@ function Workspace() {
     return me ? (
       <NativeAuthorization key={location.search} user={me} />
     ) : (
-      <Auth onLogin={refresh} />
+      <Auth auth={site} onLogin={refresh} />
     )
   }
   if (!me)
     return (
       <Routes>
         <Route path="/setup" element={<Navigate to="/" replace />} />
-        <Route path="/register" element={<Register />} />
+        <Route path="/register" element={<Register data={site} />} />
         <Route path="/forgot" element={<Reset request />} />
         <Route path="/reset" element={<Reset />} />
-        <Route path="/login" element={<Auth onLogin={refresh} />} />
+        <Route path="/login" element={<Auth auth={site} onLogin={refresh} />} />
         <Route
           path="/user/*"
           element={
@@ -204,27 +232,26 @@ function Workspace() {
         <Route
           path="*"
           element={
-            guestAdminPath === location.pathname ? (
+            site?.adminEntry ? (
               <Navigate
                 to={`/login?redirect=${encodeURIComponent(location.pathname + location.search)}`}
                 replace
               />
             ) : (
-              <Auth onLogin={refresh} />
+              <Auth auth={site} onLogin={refresh} />
             )
           }
         />
       </Routes>
     )
-  if (location.pathname === '/login' || location.pathname === '/') {
+  // Use the authenticated route tree for the redirect, including lazy setup/admin pages.
+  if (location.pathname === '/login' || (location.pathname === '/' && me.needsOnboarding)) {
     const next = loginTarget(location.pathname, location.search)
     return <Navigate to={me.needsOnboarding ? '/setup' : loginDestination(next, me)} replace />
   }
   const admin = me.role === 'admin'
-  const base = adminRoot(me)
-  const adminPath = location.pathname === base || location.pathname.startsWith(base + '/')
   return (
-    <SessionContext.Provider value={{ me, plugins, refresh }}>
+    <SessionContext.Provider value={{ me, plugins, pages, refresh }}>
       {location.pathname === '/setup' ? (
         admin ? (
           <ModeSetup
@@ -246,15 +273,11 @@ function Workspace() {
               <Suspense
                 fallback={
                   <div className="page-loading">
-                    <Spin />
+                    <Spinner />
                   </div>
                 }
               >
-                {me.mode === 'business' ? (
-                  <BusinessPortal onLogout={() => setMe(null)} />
-                ) : (
-                  <PersonalPortal onLogout={() => setMe(null)} />
-                )}
+                <Portal onLogout={() => setMe(null)} />
               </Suspense>
             }
           />
@@ -274,39 +297,7 @@ function Workspace() {
         site?.needsModeSetup ? (
         <Navigate to={`${base}/mode`} replace />
       ) : (
-        <Shell onLogout={() => setMe(null)}>
-          <Routes>
-            <Route path={base} element={<Overview />} />
-            <Route path={`${base}/account`} element={<Account />} />
-            <Route
-              path={`${base}/p/support/tickets`}
-              element={
-                plugins.some((p) => p.id === 'support' && p.enabled) ? (
-                  <Suspense fallback={<Spin />}>
-                    <PortalSupport admin />
-                  </Suspense>
-                ) : (
-                  <Navigate to={base} replace />
-                )
-              }
-            />
-            <Route
-              path={`${base}/p/:pluginId/:pageId`}
-              element={<PluginPageRoute key={location.pathname} />}
-            />
-            <Route path={`${base}/shared/:sharedId`} element={<SharedPluginPage />} />
-            {admin && (
-              <>
-                <Route path={`${base}/users`} element={<Users />} />
-                <Route path={`${base}/plugins`} element={<Plugins key={location.search} />} />
-                <Route path={`${base}/jobs`} element={<Jobs />} />
-                <Route path={`${base}/activity`} element={<Activity />} />
-                <Route path={`${base}/settings`} element={<Settings />} />
-              </>
-            )}
-            <Route path="*" element={<Navigate to={base} replace />} />
-          </Routes>
-        </Shell>
+        <Admin onLogout={() => setMe(null)} />
       )}
     </SessionContext.Provider>
   )
@@ -316,7 +307,15 @@ export default function App() {
     <AppearanceProvider>
       <BrowserRouter>
         <DocumentMetadata />
-        <Workspace />
+        <Suspense
+          fallback={
+            <div className="page-loading">
+              <Spinner />
+            </div>
+          }
+        >
+          <Workspace />
+        </Suspense>
       </BrowserRouter>
     </AppearanceProvider>
   )

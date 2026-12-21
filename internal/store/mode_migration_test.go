@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -36,7 +37,8 @@ func TestSharingModeMigratesWithoutChangingData(t *testing.T) {
 		t.Fatalf("unexpected state: %s", state)
 	}
 	data, err := s.List("registration", "settings")
-	if err != nil || len(data) != 1 || !p.Bool(data[0], "enabled") {
+	var settings p.Record
+	if err != nil || len(data) != 1 || json.Unmarshal(data[0], &settings) != nil || !p.Bool(settings, "enabled") {
 		t.Fatal("plugin data changed")
 	}
 }

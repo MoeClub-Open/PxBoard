@@ -1,19 +1,19 @@
-import type { useHumanChallenge } from './HumanChallenge'
-import { useEffect, useRef, useState } from 'react'
 import {
-  Alert,
-  App,
   Button,
   Card,
   Divider,
-  Empty,
-  Form,
+  Field,
   Input,
-  Space,
-  Spin,
-  Typography,
-} from 'antd'
-import { GithubOutlined, GoogleOutlined, LinkOutlined } from '@ant-design/icons'
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  Spinner,
+} from '@fluentui/react-components'
+import { Link20Regular } from '@fluentui/react-icons'
+import { PasswordInput } from './PasswordInput'
+import { useFeedback } from './useFeedback'
+import type { useHumanChallenge } from './HumanChallenge'
+import { useEffect, useRef, useState } from 'react'
 import { errorText, rpc } from '../api'
 import { useSession } from '../context'
 
@@ -121,45 +121,34 @@ export function OAuthButtons({
   return (
     <>
       {purpose === 'login' && <Divider style={{ margin: '16px 0 14px' }} />}
-      <Space
-        orientation="vertical"
-        size={8}
-        style={{ width: '100%', marginTop: purpose === 'login' ? 0 : 14 }}
-      >
-        {error && <Alert type="error" title={error} showIcon />}
+      <div className="editor-form">
+        {error && (
+          <MessageBar intent="error">
+            <MessageBarBody>{error}</MessageBarBody>
+          </MessageBar>
+        )}
         {available.map((provider) => (
           <Button
             key={provider.id}
-            block
-            icon={
-              provider.kind === 'github' ? (
-                <GithubOutlined />
-              ) : provider.kind === 'google' ? (
-                <GoogleOutlined />
-              ) : (
-                <LinkOutlined />
-              )
-            }
-            loading={busy === provider.id}
-            disabled={!!busy && busy !== provider.id}
+            icon={busy === provider.id ? <Spinner size="tiny" /> : <Link20Regular />}
+            disabled={!!busy}
             onClick={() => void authorize(provider)}
           >
             {purpose === 'bind' ? `绑定 ${provider.name}` : `使用 ${provider.name} 登录`}
           </Button>
         ))}
-      </Space>
+      </div>
     </>
   )
 }
 
 export function OAuthBindings() {
   const { me } = useSession()
-  const { message, modal } = App.useApp()
+  const { notify, prompt } = useFeedback()
   const [bindings, setBindings] = useState<Binding[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
-  const [form] = Form.useForm()
   async function reload() {
     try {
       setBindings(await rpc<Binding[]>('oauth/bindings.list'))
@@ -174,18 +163,17 @@ export function OAuthBindings() {
     void reload()
   }, [])
   return (
-    <Card size="small" className="settings-card">
+    <Card className="settings-card">
       {error && (
-        <Alert
-          type="error"
-          title={error}
-          showIcon
-          className="page-notice"
-          action={<Button onClick={reload}>重试</Button>}
-        />
+        <MessageBar intent="error" className="page-notice">
+          <MessageBarBody>{error}</MessageBarBody>
+          <MessageBarActions>
+            <Button onClick={reload}>重试</Button>
+          </MessageBarActions>
+        </MessageBar>
       )}
       {loading ? (
-        <Spin />
+        <Spinner />
       ) : bindings.length ? (
         <div className="data-list">
           {bindings.map((binding) => (
@@ -195,45 +183,38 @@ export function OAuthBindings() {
                 <small>{binding.displayName || '已绑定'}</small>
               </div>
               <Button
-                type="link"
-                danger
-                loading={busy === binding.id}
+                appearance="subtle"
+                className="danger"
+                disabled={busy === binding.id}
                 onClick={() => {
-                  form.resetFields()
-                  modal.confirm({
+                  prompt({
                     title: `解除 ${binding.providerName} 绑定？`,
                     content: binding.requiresPassword ? (
-                      <Form form={form} layout="vertical" requiredMark={false}>
-                        <Typography.Paragraph>
-                          解除最后一个绑定前，请确认登录密码。
-                        </Typography.Paragraph>
-                        <Form.Item
-                          name="password"
-                          label="当前登录密码"
-                          rules={[{ required: true, message: '请输入当前登录密码' }]}
-                        >
-                          <Input.Password autoComplete="current-password" />
-                        </Form.Item>
+                      <>
+                        <p>解除最后一个绑定前，请确认登录密码。</p>
+                        <Field label="当前登录密码" required>
+                          <PasswordInput name="password" required autoComplete="current-password" />
+                        </Field>
                         {me.mfaEnabled && (
-                          <Form.Item
-                            name="code"
-                            label="动态验证码"
-                            rules={[{ required: true, len: 6, message: '请输入 6 位动态验证码' }]}
-                          >
-                            <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} />
-                          </Form.Item>
+                          <Field label="动态验证码" required>
+                            <Input
+                              name="code"
+                              minLength={6}
+                              required
+                              inputMode="numeric"
+                              autoComplete="one-time-code"
+                              maxLength={6}
+                            />
+                          </Field>
                         )}
-                      </Form>
+                      </>
                     ) : (
                       '解除后无法再使用此账号登录。'
                     ),
-                    okText: '解除绑定',
-                    cancelText: '取消',
-                    okButtonProps: { danger: true },
-                    onOk: async () => {
-                      const body = binding.requiresPassword
-                        ? await form.validateFields()
-                        : undefined
+                    accept: '解除绑定',
+                    cancel: '取消',
+                    danger: true,
+                    run: async (body) => {
                       setBusy(binding.id)
                       try {
                         await rpc('oauth/bindings.delete', {
@@ -241,9 +222,9 @@ export function OAuthBindings() {
                           ...(body || {}),
                         })
                         await reload()
-                        message.success('已解除绑定')
+                        notify('success', '已解除绑定')
                       } catch (e) {
-                        message.error(errorText(e))
+                        notify('error', errorText(e))
                         throw e
                       } finally {
                         setBusy('')
@@ -258,7 +239,9 @@ export function OAuthBindings() {
           ))}
         </div>
       ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未绑定其他登录方式" />
+        <div role="status" className="surface-empty">
+          尚未绑定其他登录方式
+        </div>
       )}
       <OAuthButtons
         purpose="bind"

@@ -22,7 +22,7 @@ export interface PublicDocument {
     data?: Row
   }
 }
-export function initialPublicSite(): PublicDocument | undefined {
+function initialPublicSite(): PublicDocument | undefined {
   const element = document.getElementById('px-public-site')
   if (!element?.textContent) return undefined
   try {
@@ -31,13 +31,14 @@ export function initialPublicSite(): PublicDocument | undefined {
     return undefined
   }
 }
+const initial = initialPublicSite()
 const PublicSiteContext = createContext<{
   data?: PublicDocument
   error: string
   reload: () => Promise<void>
 }>({ error: '', reload: async () => {} })
 export function PublicSiteProvider({ children }: { children: ReactNode }) {
-  const [data, setData] = useState(initialPublicSite)
+  const [data, setData] = useState(initial)
   const [error, setError] = useState('')
   const reload = useCallback(async () => {
     try {
@@ -48,7 +49,7 @@ export function PublicSiteProvider({ children }: { children: ReactNode }) {
     }
   }, [])
   useEffect(() => {
-    if (!initialPublicSite()) void reload()
+    if (!initial) void reload()
     const update = () => void reload()
     window.addEventListener('px:configuration-changed', update)
     window.addEventListener('focus', update)

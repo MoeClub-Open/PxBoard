@@ -1,103 +1,115 @@
+import { CopyText } from '../components/CopyText'
+import { useFeedback } from '../components/useFeedback'
 import { useCurrency } from '../currency'
 import { useState } from 'react'
-import { Alert, App, Button, Empty, Space, Table, Typography } from 'antd'
-import { ReloadOutlined } from '@ant-design/icons'
-import { Link } from 'react-router-dom'
+import { Button } from '@fluentui/react-components'
+import { useListQuery } from '../components/useListQuery'
+import { ResourceBar, ResourceList } from '../components/ResourceList'
+import { useNavigate } from 'react-router-dom'
 import { errorText, rpc, useRpc } from '../api'
 import type { Row } from '../api'
 import { useSession } from '../context'
 import Checkout from './Checkout'
-import { date, OrderStatus } from './PortalShared'
+import { date } from './portalData'
+import { OrderStatus } from './PortalShared'
 
 export function PortalOrders() {
   const { money } = useCurrency()
-  const { me } = useSession()
-  const { message, modal } = App.useApp()
-  const orders = useRpc<Row[]>('commerce/orders.list', { mine: true }, 10)
+  const { me, pages } = useSession()
+  const navigate = useNavigate()
+  const { notify, prompt } = useFeedback()
+  const { paging, params, search, onSearch } = useListQuery(true, 10)
+  const orders = useRpc<{ items: Row[]; total: number }>(
+    'commerce/orders.list',
+    { ...params, mine: true },
+    10,
+  )
+  const rows = (orders.data?.items ?? []).filter((row) => row.userId === me.id)
+  const actionable = rows.some((row) => ['pending', 'paid'].includes(row.status))
   const [selected, setSelected] = useState<Row>()
   async function cancel(row: Row) {
     try {
       await rpc('commerce/orders.cancel', { id: row.id })
       orders.reload()
-      message.success('订单已取消')
+      notify('success', '订单已取消')
     } catch (e) {
-      message.error(errorText(e))
+      notify('error', errorText(e))
     }
   }
   return (
     <>
-      <div className="page-heading">
-        <h1>我的订单</h1>
-        <Button icon={<ReloadOutlined />} onClick={orders.reload}>
-          刷新
-        </Button>
-      </div>
-      {orders.error && (
-        <Alert
-          type="error"
-          title={orders.error}
-          action={<Button onClick={orders.reload}>重试</Button>}
-          className="portal-notice"
-        />
-      )}
-      <Table<Row>
-        rowKey="id"
-        size="small"
-        dataSource={(orders.data || []).filter((row) => row.userId === me.id)}
+      <ResourceBar
+        title="我的订单"
+        placeholder="搜索订单号或套餐"
+        search={search}
+        onSearch={onSearch}
+        refresh={orders.reload}
+        error={orders.error}
+      />
+      <ResourceList
+        title="我的订单"
+        rows={rows}
         loading={orders.loading}
-        pagination={{ pageSize: 10 }}
-        scroll={{ x: 780 }}
-        locale={{
-          emptyText: (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有订单">
-              <Link to="/user/plans">
-                <Button type="primary">选购套餐</Button>
-              </Link>
-            </Empty>
-          ),
-        }}
+        paging={{ ...paging, remoteTotal: orders.data?.total ?? 0 }}
+        empty={
+          search ? (
+            '没有匹配的订单'
+          ) : (
+            <>
+              <p>还没有订单</p>
+              {pages.has('commerce/plans') && (
+                <Button appearance="primary" onClick={() => navigate('/user/plans')}>
+                  选购套餐
+                </Button>
+              )}
+            </>
+          )
+        }
         columns={[
           {
-            title: '订单',
-            dataIndex: 'number',
-            render: (value, row) => (
-              <div>
-                <Typography.Text copyable>{value}</Typography.Text>
+            key: 'number',
+            label: '订单',
+            render: (row) => (
+              <>
+                <CopyText value={row.number} />
                 <div className="portal-secondary">{row.planName}</div>
-              </div>
+              </>
             ),
           },
-          { title: '金额', dataIndex: 'amount', render: (value) => money(value) },
-          { title: '状态', dataIndex: 'status', render: (value) => <OrderStatus value={value} /> },
-          { title: '创建时间', dataIndex: 'createdAt', render: date },
-          {
-            title: '操作',
-            render: (_, row) =>
-              ['pending', 'paid'].includes(row.status) ? (
-                <Space>
-                  <Button size="small" type="primary" onClick={() => setSelected(row)}>
-                    {row.status === 'paid' ? '查看' : '继续支付'}
-                  </Button>
-                  {row.status === 'pending' && (
-                    <Button
-                      size="small"
-                      onClick={() =>
-                        modal.confirm({
-                          title: '取消这笔订单？',
-                          okText: '取消订单',
-                          cancelText: '返回',
-                          onOk: () => cancel(row),
-                        })
-                      }
-                    >
-                      取消
-                    </Button>
-                  )}
-                </Space>
-              ) : (
-                '—'
-              ),
-          },
+          { key: 'amount', label: '金额', render: (row) => money(row.amount) },
+          { key: 'status', label: '状态', render: (row) => <OrderStatus value={row.status} /> },
+          { key: 'createdAt', label: '创建时间', render: (row) => date(row.createdAt) },
+          ...(actionable
+            ? [
+                {
+                  key: 'actions',
+                  label: '操作',
+                  render: (row: Row) =>
+                    ['pending', 'paid'].includes(row.status) ? (
+                      <div className="row-commands">
+                        <Button size="small" appearance="primary" onClick={() => setSelected(row)}>
+                          {row.status === 'paid' ? '查看' : '继续支付'}
+                        </Button>
+                        {row.status === 'pending' && (
+                          <Button
+                            size="small"
+                            onClick={() =>
+                              prompt({
+                                title: '取消这笔订单？',
+                                accept: '取消订单',
+                                cancel: '返回',
+                                run: () => cancel(row),
+                              })
+                            }
+                          >
+                            取消
+                          </Button>
+                        )}
+                      </div>
+                    ) : null,
+                },
+              ]
+            : []),
         ]}
       />
       {selected && (

@@ -1,13 +1,6 @@
 import type { CSSProperties } from 'react'
-import { Alert, Button } from 'antd'
-import {
-  ArrowRightOutlined,
-  ControlOutlined,
-  DesktopOutlined,
-  GlobalOutlined,
-  SafetyCertificateOutlined,
-  ThunderboltOutlined,
-} from '@ant-design/icons'
+import { Button, MessageBar, MessageBarActions, MessageBarBody } from '@fluentui/react-components'
+import { ArrowRight20Regular } from '@fluentui/react-icons'
 import type { Row, User } from '../api'
 import { Brand } from '../components/Brand'
 import { AppearanceButton } from '../appearance'
@@ -26,13 +19,6 @@ interface FeatureEntry {
 }
 
 const currentYear = new Date().getFullYear()
-
-const featureIcons = [
-  <DesktopOutlined key="devices" />,
-  <SafetyCertificateOutlined key="security" />,
-  <ControlOutlined key="controls" />,
-  <ThunderboltOutlined key="connection" />,
-]
 
 function resolveRoutes(content?: Row): RouteEntry[] {
   return Array.isArray(content?.routes)
@@ -112,27 +98,29 @@ export default function Storefront({
             {introduction && <p className="storefront-intro-text">{introduction}</p>}
             <div className="storefront-actions">
               <Button
-                type="primary"
+                as="a"
+                appearance="primary"
+                size="large"
                 className="storefront-action"
                 href={user ? '/user' : canRegister ? '/register' : '/login'}
-                icon={<ArrowRightOutlined />}
-                iconPlacement="end"
+                icon={<ArrowRight20Regular />}
+                iconPosition="after"
               >
                 {user ? '进入账户' : canRegister ? '注册账户' : '登录账户'}
               </Button>
               {canRegister && (
-                <Button className="storefront-action" href="/login">
+                <Button as="a" size="large" className="storefront-action" href="/login">
                   登录
                 </Button>
               )}
             </div>
             {error && (
-              <Alert
-                type="warning"
-                title={error}
-                action={<Button onClick={() => void reload()}>重试</Button>}
-                className="storefront-alert"
-              />
+              <MessageBar intent="warning" className="storefront-alert">
+                <MessageBarBody>{error}</MessageBarBody>
+                <MessageBarActions>
+                  <Button onClick={() => void reload()}>重试</Button>
+                </MessageBarActions>
+              </MessageBar>
             )}
           </section>
 
@@ -142,10 +130,7 @@ export default function Storefront({
               className="storefront-network"
               aria-labelledby="storefront-routes-heading"
             >
-              <div className="storefront-network-heading">
-                <GlobalOutlined aria-hidden="true" />
-                <h2 id="storefront-routes-heading">线路介绍</h2>
-              </div>
+              <h2 id="storefront-routes-heading">线路介绍</h2>
               <div
                 className={`storefront-routes-grid${routes.length === 1 ? ' single-route' : ''}`}
               >
@@ -177,13 +162,8 @@ export default function Storefront({
               >
                 {features.map((item, index) => (
                   <article key={index} className="storefront-feature">
-                    <span className="storefront-feature-icon" aria-hidden="true">
-                      {featureIcons[index % featureIcons.length]}
-                    </span>
-                    <div>
-                      <h3>{item.title}</h3>
-                      {item.description && <p>{item.description}</p>}
-                    </div>
+                    <h3>{item.title}</h3>
+                    {item.description && <p>{item.description}</p>}
                   </article>
                 ))}
               </div>

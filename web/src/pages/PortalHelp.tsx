@@ -1,53 +1,58 @@
 import { useState } from 'react'
-import { Alert, Button, Card, Collapse, Empty, Input, Modal, Spin } from 'antd'
-import { useRpc } from '../api'
-import type { Row } from '../api'
+import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  Button,
+  Dialog,
+  DialogSurface,
+  DialogBody,
+  DialogContent,
+  DialogTitle,
+  DialogActions,
+  Link,
+  Spinner,
+  MessageBar,
+  MessageBarBody,
+} from '@fluentui/react-components'
+import { ResourceBar } from '../components/ResourceList'
+import { useRpc, type Row } from '../api'
 
 export function PortalHelp() {
   const articles = useRpc<Row[]>('support/articles.list')
   const [search, setSearch] = useState('')
-  const rows = (articles.data || []).filter(
-    (row) =>
-      row.published && `${row.title} ${row.content}`.toLowerCase().includes(search.toLowerCase()),
+  const needle = search.trim().toLowerCase()
+  const rows = (articles.data ?? []).filter(
+    (row) => row.published && (row.title + ' ' + row.content).toLowerCase().includes(needle),
   )
   return (
     <>
-      <div className="page-heading">
-        <h1>使用帮助</h1>
-        <Input.Search
-          allowClear
-          placeholder="搜索文档"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{ width: 240 }}
-        />
-      </div>
-      {articles.error && (
-        <Alert
-          type="error"
-          title={articles.error}
-          action={<Button onClick={articles.reload}>重试</Button>}
-        />
-      )}
+      <ResourceBar
+        title="使用帮助"
+        refresh={articles.reload}
+        error={articles.error}
+        search={search}
+        onSearch={setSearch}
+        placeholder="搜索文档"
+      />
       {articles.loading ? (
-        <div className="page-loading">
-          <Spin />
-        </div>
+        <Spinner size="small" />
       ) : rows.length ? (
-        <Collapse
-          items={rows.map((row) => ({
-            key: row.id,
-            label: row.title,
-            children: <div className="portal-article">{row.content}</div>,
-          }))}
-        />
+        <Accordion multiple collapsible className="resource-list">
+          {rows.map((row) => (
+            <AccordionItem key={row.id} value={row.id}>
+              <AccordionHeader>{row.title}</AccordionHeader>
+              <AccordionPanel>
+                <div className="portal-article">{row.content}</div>
+              </AccordionPanel>
+            </AccordionItem>
+          ))}
+        </Accordion>
       ) : (
-        <div className="surface-empty">
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={search ? '没有找到相关文档' : '暂无使用文档'}
-          />
-        </div>
+        !articles.error && (
+          <div className="surface-empty">{needle ? '没有找到相关文档' : '暂无使用文档'}</div>
+        )
       )}
     </>
   )
@@ -56,41 +61,47 @@ export function PortalHelp() {
 export function PortalAnnouncements() {
   const articles = useRpc<Row[]>('support/announcements.list')
   const [selected, setSelected] = useState<Row>()
-  const rows = (articles.data || []).filter((row) => row.published).slice(0, 5)
+  const rows = (articles.data ?? []).filter((row) => row.published).slice(0, 5)
+  if (articles.error)
+    return (
+      <MessageBar intent="warning">
+        <MessageBarBody>
+          {articles.error}{' '}
+          <Button onClick={articles.reload} size="small">
+            重试
+          </Button>
+        </MessageBarBody>
+      </MessageBar>
+    )
+  if (articles.loading) return <Spinner size="small" />
+  if (!rows.length) return null
   return (
-    <Card size="small" title="公告" className="section-card">
-      {articles.error ? (
-        <Alert
-          type="warning"
-          title={articles.error}
-          action={<Button onClick={articles.reload}>重试</Button>}
-        />
-      ) : articles.loading ? (
-        <Spin />
-      ) : rows.length ? (
-        <div className="data-list">
-          {rows.map((row) => (
-            <div className="data-row" key={row.id}>
-              <Button type="link" className="portal-inline-button" onClick={() => setSelected(row)}>
-                {row.title}
-              </Button>
-              <span className="muted date-cell">
-                {row.createdAt ? new Date(row.createdAt).toLocaleDateString('zh-CN') : ''}
-              </span>
-            </div>
-          ))}
+    <section className="summary-panel">
+      <h2 className="summary-panel-head">公告</h2>
+      {rows.map((row) => (
+        <div key={row.id} className="data-row">
+          <Link onClick={() => setSelected(row)}>{row.title}</Link>
+          <span className="muted date-cell">
+            {row.createdAt ? new Date(row.createdAt).toLocaleDateString('zh-CN') : ''}
+          </span>
         </div>
-      ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无公告" />
-      )}
-      <Modal
+      ))}
+      <Dialog
         open={!!selected}
-        title={selected?.title}
-        footer={null}
-        onCancel={() => setSelected(undefined)}
+        onOpenChange={(_, d) => {
+          if (!d.open) setSelected(undefined)
+        }}
       >
-        <div className="portal-article">{selected?.content}</div>
-      </Modal>
-    </Card>
+        <DialogSurface>
+          <DialogBody>
+            <DialogTitle>{selected?.title}</DialogTitle>
+            <DialogContent className="portal-article">{selected?.content}</DialogContent>
+            <DialogActions>
+              <Button onClick={() => setSelected(undefined)}>关闭</Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
+    </section>
   )
 }

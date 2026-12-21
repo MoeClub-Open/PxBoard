@@ -1,44 +1,26 @@
+import { ArrowLeft20Regular } from '@fluentui/react-icons'
+import { useFeedback } from '../components/useFeedback'
 import { ChallengeNotice, HumanChallenge, useHumanChallenge } from '../components/HumanChallenge'
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Alert, App, Button, Empty, Form, Segmented, Spin } from 'antd'
-import { ArrowLeftOutlined } from '@ant-design/icons'
-import { errorText, rpc, useRpc } from '../api'
-import type { Field, Row } from '../api'
-import { Fields, formValues, serialize } from '../components/Fields'
+import { Button, MessageBar, MessageBarBody, Radio, RadioGroup } from '@fluentui/react-components'
+import { errorText, rpc } from '../api'
+import type { AuthInfo, Row } from '../api'
+import { ResourceForm } from '../components/Fields'
+import { formValues } from '../components/formValues'
 import { AppearanceButton } from '../appearance'
 import { Brand } from '../components/Brand'
 import { OAuthButtons } from '../components/OAuthButtons'
 import { useBrandTitle } from '../branding'
 
-export interface AuthProvider {
-  key: string
-  title: string
-  path: string
-  procedure?: string
-  fields: Field[]
-  query?: Record<string, string>
-}
-export interface AuthInfo {
-  initialized?: boolean
-  name?: string
-  mode?: string
-  requestedMode?: string
-  needsModeSetup?: boolean
-  extensions: string[]
-  registration: AuthProvider[]
-  passwordReset: boolean
-  adminEntry?: boolean
-}
-export default function Register() {
+export default function Register({ data }: { data: AuthInfo | null }) {
   useBrandTitle('注册')
   const challenge = useHumanChallenge()
   const [query] = useSearchParams()
-  const { data, error: loadError, loading } = useRpc<AuthInfo>('core/setup.get')
   const [selected, setSelected] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const { message } = App.useApp()
+  const { notify } = useFeedback()
   const navigate = useNavigate()
   const redirect = query.get('redirect') || ''
   const loginPath =
@@ -77,34 +59,38 @@ export default function Register() {
       </header>
       <main className="auth-form">
         <h1>创建账户</h1>
-        {loading ? (
-          <Spin />
-        ) : !provider ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={loadError || '本站暂未开放账户注册'}
-          />
+        {!provider ? (
+          <div role="status" className="surface-empty">
+            本站暂未开放账户注册
+          </div>
         ) : (
           <>
             {providers.length > 1 && (
-              <Segmented
-                block
+              <RadioGroup
+                aria-label="注册方式"
+                layout="horizontal"
                 value={provider.key}
-                onChange={(key) => {
-                  setSelected(String(key))
+                onChange={(_, d) => {
+                  setSelected(d.value)
                   setError('')
                 }}
-                options={providers.map((p) => ({ value: p.key, label: p.title }))}
-                className="page-notice"
-              />
+              >
+                {providers.map((p) => (
+                  <Radio key={p.key} label={p.title} value={p.key} />
+                ))}
+              </RadioGroup>
             )}
-            {error && <Alert type="error" title={error} showIcon className="page-notice" />}
-            <Form
+            {error && (
+              <MessageBar intent="error" className="page-notice">
+                <MessageBarBody>{error}</MessageBarBody>
+              </MessageBar>
+            )}
+            <ResourceForm
               key={provider.key}
-              layout="vertical"
-              requiredMark={false}
-              initialValues={initial}
-              onFinish={async (values) => {
+              fields={provider.fields}
+              initial={initial}
+              busy={busy}
+              onSave={async (values) => {
                 if (
                   challenge.loading ||
                   (!challenge.policy && !!challenge.error) ||
@@ -117,10 +103,10 @@ export default function Register() {
                 setError('')
                 try {
                   await rpc(provider.procedure || provider.path, {
-                    ...serialize(provider.fields, values),
+                    ...values,
                     challengeToken: challenge.token,
                   })
-                  message.success('账户已创建，请登录')
+                  notify('success', '账户已创建，请登录')
                   navigate(loginPath)
                 } catch (e) {
                   setError(errorText(e))
@@ -130,29 +116,29 @@ export default function Register() {
                 }
               }}
             >
-              <Fields fields={provider.fields} />
               {challengeBlock}
               <Button
-                type="primary"
-                htmlType="submit"
-                block
-                loading={busy}
-                disabled={challenge.loading}
+                appearance="primary"
+                type="submit"
+                aria-busy={busy}
+                disabled={busy || challenge.loading}
               >
                 创建账户
               </Button>
-            </Form>
+            </ResourceForm>
           </>
         )}
         {!provider && challengeBlock}
-        <OAuthButtons
-          challenge={challenge}
-          registration
-          redirectPath={/^\/user(?:\/|\?|$)/.test(redirect) ? redirect : '/user'}
-        />
+        {data?.extensions.includes('oauth') && (
+          <OAuthButtons
+            challenge={challenge}
+            registration
+            redirectPath={/^\/user(?:\/|\?|$)/.test(redirect) ? redirect : '/user'}
+          />
+        )}
         <div className="auth-links">
           <Link to={loginPath}>
-            <ArrowLeftOutlined /> 返回登录
+            <ArrowLeft20Regular /> 返回登录
           </Link>
         </div>
       </main>

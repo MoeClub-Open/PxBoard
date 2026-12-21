@@ -1,33 +1,31 @@
-import { useCurrency } from '../currency'
-import { useEffect, useState, type ReactNode } from 'react'
-import { useLocation, useParams } from 'react-router-dom'
+import { Copy20Regular, QrCode20Regular } from '@fluentui/react-icons'
+import { QRCodeSVG } from 'qrcode.react'
+import { CopyText } from './CopyText'
+import { useFeedback } from './useFeedback'
+import { PanelDialog } from './Feedback'
+import { useListQuery } from './useListQuery'
 import {
-  Alert,
-  App,
+  ResourceList,
+  ResourceBar,
+  RowActions,
+  type ResourceTabsProps,
+  type RowCommand,
+} from './ResourceList'
+import {
   Button,
+  type BadgeProps,
+  Badge,
   Card,
-  Dropdown,
-  Empty,
-  Form,
-  Grid,
-  Input,
-  Modal,
-  QRCode,
-  Space,
-  Spin,
-  Table,
-  Tabs,
-  Tag,
-  Typography,
-} from 'antd'
-import {
-  CopyOutlined,
-  DownloadOutlined,
-  MoreOutlined,
-  PlusOutlined,
-  QrcodeOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons'
+  Link,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  Spinner,
+} from '@fluentui/react-components'
+import { ResourceDrawer } from './ResourceDrawer'
+import { useCurrency } from '../currency'
+import { useMemo, useSyncExternalStore, useState, type ReactNode } from 'react'
+import { useParams } from 'react-router-dom'
 import type { Action, Field, Resource, Row, View } from '../api'
 import {
   absoluteURL,
@@ -38,56 +36,58 @@ import {
   rpc,
   useRpc,
 } from '../api'
-import { Fields, formValues, serialize } from './Fields'
+import { ResourceForm } from './Fields'
+import { formValues } from './formValues'
 import { ResourceSettings } from './ResourceSettings'
 import { useSession } from '../context'
 import { useBrandTitle } from '../branding'
 import { officialCell } from '../official/fields'
-import { useResourcePresentation } from '../official/resourcePresentation'
+import { resourceLayout } from '../official/presentation'
+import { OfficialEditor } from '../official/resourcePresentation'
 
-const statuses: Record<string, [string, string]> = {
+const statuses: Record<string, [string, BadgeProps['color']]> = {
   active: ['正常', 'success'],
   online: ['在线', 'success'],
-  offline: ['离线', 'error'],
-  never: ['未接入', 'default'],
-  disabled: ['已停用', 'default'],
-  suspended: ['已暂停', 'error'],
-  draft: ['草稿', 'default'],
-  running: ['发送中', 'processing'],
+  offline: ['离线', 'danger'],
+  never: ['未接入', 'subtle'],
+  disabled: ['已停用', 'subtle'],
+  suspended: ['已暂停', 'danger'],
+  draft: ['草稿', 'subtle'],
+  running: ['发送中', 'brand'],
   paused: ['已暂停', 'warning'],
   completed: ['已完成', 'success'],
-  skipped: ['已跳过', 'default'],
-  expired: ['已过期', 'default'],
+  skipped: ['已跳过', 'subtle'],
+  expired: ['已过期', 'subtle'],
   pending: ['待处理', 'warning'],
-  paid: ['已支付', 'processing'],
+  paid: ['已支付', 'brand'],
   fulfilled: ['已完成', 'success'],
-  credited: ['已折抵', 'default'],
-  canceled: ['已取消', 'default'],
-  refunded: ['已退回', 'default'],
+  credited: ['已折抵', 'subtle'],
+  canceled: ['已取消', 'subtle'],
+  refunded: ['已退回', 'subtle'],
   refunding: ['退款处理中', 'warning'],
   open: ['待回复', 'warning'],
-  answered: ['已回复', 'processing'],
-  closed: ['已关闭', 'default'],
+  answered: ['已回复', 'brand'],
+  closed: ['已关闭', 'subtle'],
   sent: ['已发送', 'success'],
-  failed: ['发送失败', 'error'],
-  created: ['待预览', 'default'],
-  preparing: ['预览中', 'processing'],
+  failed: ['发送失败', 'danger'],
+  created: ['待预览', 'subtle'],
+  preparing: ['预览中', 'brand'],
   ready: ['待提交', 'success'],
-  blocked: ['需处理', 'error'],
-  importing: ['导入中', 'processing'],
+  blocked: ['需处理', 'danger'],
+  importing: ['导入中', 'brand'],
   committed: ['已导入', 'success'],
-  historical: ['历史记录', 'default'],
+  historical: ['历史记录', 'subtle'],
   legacy_pending: ['旧系统待核对', 'warning'],
   unused: ['未使用', 'success'],
-  used: ['已兑换', 'default'],
+  used: ['已兑换', 'subtle'],
   approved: ['已通过', 'success'],
-  approving: ['转入中', 'processing'],
-  rejected: ['已拒绝', 'error'],
+  approving: ['转入中', 'brand'],
+  rejected: ['已拒绝', 'danger'],
   available: ['可用', 'success'],
-  reversed: ['已撤回', 'default'],
-  log: ['记录', 'processing'],
-  block: ['阻断', 'error'],
-  suspend: ['暂停账户', 'error'],
+  reversed: ['已撤回', 'subtle'],
+  log: ['记录', 'brand'],
+  block: ['阻断', 'danger'],
+  suspend: ['暂停账户', 'danger'],
 }
 const labels: Record<string, string> = {
   day: '天',
@@ -110,18 +110,20 @@ const labels: Record<string, string> = {
 }
 
 function Cell({
+  pluginId,
   field,
   value,
   row,
   groupNames,
 }: {
+  pluginId: string
   field: Field
   value: any
   row: Row
   groupNames: Map<string, string>
 }) {
   const { money } = useCurrency()
-  const { message } = App.useApp()
+  const { notify } = useFeedback()
   const [open, setOpen] = useState(false)
   if (value === null || value === undefined || value === '') return <span className="muted">—</span>
   const text = String(value)
@@ -139,20 +141,17 @@ function Cell({
   }
   if (field.type === 'groups')
     return (
-      <Space size={[4, 4]} wrap>
+      <span>
         {text
           .split(',')
           .map((id) => id.trim())
           .filter(Boolean)
-          .map((id) => (
-            <Tag key={id}>{groupNames.get(id) || id}</Tag>
-          ))}
-      </Space>
+          .map((id) => groupNames.get(id) || id)
+          .join('、')}
+      </span>
     )
-  const official = officialCell(field, value, money)
+  const official = officialCell(pluginId, field, value, money, row)
   if (official !== undefined) return official
-  if (field.type === 'discount')
-    return <span>{row.type === 'fixed' ? money(Number(value)) : `${value}%`}</span>
   if (field.type === 'money')
     return (
       <span className={Number(value) < 0 ? 'amount-negative' : 'amount'}>
@@ -172,89 +171,102 @@ function Cell({
         {new Date(value).toLocaleString('zh-CN', { hour12: false })}
       </span>
     )
-  if (field.type === 'nodeService') {
-    return <Tag color={value ? 'success' : 'default'}>{value ? '已启用' : '已停用'}</Tag>
-  }
-  if (field.key === 'host' && Array.isArray(row.endpoints) && row.endpoints.length > 1) {
-    return (
-      <Space size={6}>
-        <span title={text}>{text}</span>
-        <Tag style={{ marginInlineEnd: 0 }}>+{row.endpoints.length - 1}</Tag>
-      </Space>
-    )
-  }
   if (field.type === 'boolean')
-    return <Tag color={value ? 'success' : 'default'}>{value ? '是' : '否'}</Tag>
+    return (
+      <Badge appearance="tint" color={value ? 'success' : 'subtle'}>
+        {value ? '是' : '否'}
+      </Badge>
+    )
   if (field.type === 'status') {
     const status = statuses[text]
-    return <Tag color={status?.[1]}>{status?.[0] || text}</Tag>
+    return (
+      <Badge appearance="tint" color={status?.[1]}>
+        {status?.[0] || text}
+      </Badge>
+    )
   }
-  if (field.type === 'tag') return <Tag>{labels[text] || text}</Tag>
+  if (field.type === 'tag') return <Badge appearance="tint">{labels[text] || text}</Badge>
   if (field.type === 'longtext')
     return (
       <>
-        <Typography.Link onClick={() => setOpen(true)}>查看内容</Typography.Link>
-        <Modal open={open} title={field.label} footer={null} onCancel={() => setOpen(false)}>
-          <div className="text-content">{text}</div>
-        </Modal>
+        <Link onClick={() => setOpen(true)}>查看内容</Link>
+        {open && (
+          <PanelDialog title={field.label} close={() => setOpen(false)}>
+            <div className="text-content">{text}</div>
+          </PanelDialog>
+        )}
       </>
     )
   if (field.type === 'link' || field.type === 'copy') {
     const link = field.type === 'link' ? absoluteURL(text) : text
     return (
-      <Space size={4}>
+      <div className="row-commands">
         <Button
           size="small"
-          type="text"
-          icon={<CopyOutlined />}
+          appearance="subtle"
+          icon={<Copy20Regular />}
           onClick={() =>
             navigator.clipboard
               .writeText(link)
-              .then(() => message.success('已复制'))
-              .catch(() => message.error('无法访问剪贴板，请打开内容后手动复制'))
+              .then(() => notify('success', '已复制'))
+              .catch(() => notify('error', '无法访问剪贴板，请打开内容后手动复制'))
           }
         >
           {field.type === 'link' ? '复制链接' : text.length > 18 ? `${text.slice(0, 10)}…` : text}
         </Button>
         {field.type === 'link' && (
           <Button
-            type="text"
+            appearance="subtle"
             size="small"
             aria-label={`${field.label}二维码`}
-            icon={<QrcodeOutlined />}
+            icon={<QrCode20Regular />}
             onClick={() => setOpen(true)}
           />
         )}
-        <Modal open={open} title={field.label} onCancel={() => setOpen(false)} footer={null}>
-          <div className="qr-content">
-            <QRCode value={link} size={220} />
-            <Typography.Paragraph copyable className="link-content">
-              {link}
-            </Typography.Paragraph>
-          </div>
-        </Modal>
-      </Space>
+        {open && (
+          <PanelDialog title={field.label} close={() => setOpen(false)}>
+            <div className="qr-content">
+              <QRCodeSVG marginSize={4} value={link} size={220} />
+              <CopyText value={link} />
+            </div>
+          </PanelDialog>
+        )}
+      </div>
     )
   }
   return <span title={text}>{text}</span>
 }
 
-function searchableText(column: Field, value: any, groupNames: Map<string, string>) {
-  if (value === null || value === undefined) return ''
-  const raw = String(value)
-  if (column.type === 'select') {
-    const label = column.options?.find((item) => String(item.value) === raw)?.label
-    return label ? `${raw} ${label}` : raw
-  }
-  if (column.type === 'status' && statuses[raw]) return `${raw} ${statuses[raw][0]}`
-  if (column.type === 'groups') {
-    const names = raw
-      .split(',')
-      .map((id) => groupNames.get(id.trim()) || id.trim())
-      .join(' ')
-    return `${raw} ${names}`
-  }
-  return raw
+// Resolve option labels once per schema, then reuse the index while typing.
+function searchIndex(
+  columns: Field[],
+  rows: Row[],
+  groups: Map<string, string>,
+  extra?: (row: Row) => string,
+) {
+  const readers = columns.map(({ key, type, options }) => {
+    const labels = new Map(options?.map((o) => [String(o.value), o.label]))
+    return (row: Row) => {
+      const raw = String(row[key] ?? '')
+      if (type === 'select') return raw + ' ' + (labels.get(raw) ?? '')
+      if (type === 'status') return raw + ' ' + (statuses[raw]?.[0] ?? '')
+      if (type === 'groups')
+        return (
+          raw +
+          ' ' +
+          raw
+            .split(',')
+            .map((id) => groups.get(id.trim()))
+            .join(' ')
+        )
+      return raw
+    }
+  })
+  return rows.map((row) => {
+    const values = readers.map((read) => read(row))
+    if (extra) values.push(extra(row))
+    return values.join('\n').toLowerCase()
+  })
 }
 
 function exportCSV(title: string, columns: Field[], rows: Row[], groupNames: Map<string, string>) {
@@ -293,12 +305,6 @@ function exportCSV(title: string, columns: Field[], rows: Row[], groupNames: Map
   URL.revokeObjectURL(href)
 }
 
-export interface ResourceTabsProps {
-  activeKey: string
-  onChange: (key: string) => void
-  items: { key: string; label: string }[]
-}
-
 function SingletonResource({
   resource,
   pluginId,
@@ -314,8 +320,7 @@ function SingletonResource({
   tabs?: ResourceTabsProps
   onChange?: () => void
 }) {
-  const { message } = App.useApp()
-  const screens = Grid.useBreakpoint()
+  const { notify } = useFeedback()
   const listCall = pluginResourceTarget(pluginId, resource.endpoint, 'list')
   const { data, loading, error, reload } = useRpc<Row[]>(listCall.target, listCall.input)
   const [busy, setBusy] = useState(false)
@@ -324,103 +329,59 @@ function SingletonResource({
 
   return (
     <section className="resource-section">
-      {pageTitle && (
-        <div className="page-heading">
-          <div className="page-heading-title">
-            <h1>{pageTitle}</h1>
-            {metrics}
-          </div>
-          <Button
-            icon={<ReloadOutlined />}
-            onClick={() => {
-              reload()
-              onChange?.()
-            }}
-          >
-            刷新
-          </Button>
-        </div>
-      )}
-      {tabs && (
-        <>
-          <Tabs
-            activeKey={tabs.activeKey}
-            onChange={tabs.onChange}
-            items={tabs.items}
-            tabBarExtraContent={
-              screens.md ? (
-                <Button
-                  icon={<ReloadOutlined />}
-                  onClick={() => {
-                    reload()
-                    onChange?.()
-                  }}
-                >
-                  刷新
-                </Button>
-              ) : undefined
-            }
-          />
-          {!screens.md && (
-            <div className="table-toolbar">
-              <div />
-              <Button
-                icon={<ReloadOutlined />}
-                onClick={() => {
-                  reload()
-                  onChange?.()
-                }}
-              >
-                刷新
-              </Button>
-            </div>
-          )}
-        </>
-      )}
+      <ResourceBar
+        title={pageTitle}
+        metrics={metrics}
+        tabs={tabs}
+        refresh={() => {
+          reload()
+          onChange?.()
+        }}
+      />
       {error && (
-        <Alert
-          type="error"
-          title={error}
-          showIcon
-          className="page-notice"
-          action={<Button onClick={reload}>重试</Button>}
-        />
+        <MessageBar intent="error" className="page-notice">
+          <MessageBarBody>{error}</MessageBarBody>
+          <MessageBarActions>
+            <Button onClick={reload}>重试</Button>
+          </MessageBarActions>
+        </MessageBar>
       )}
       {loading ? (
-        <Spin />
+        <Spinner />
       ) : (
         row && (
-          <Card size="small" className="settings-card">
-            <Form
-              layout="vertical"
-              requiredMark={false}
-              initialValues={formValues(fields, row)}
-              onFinish={async (values) => {
+          <Card className="settings-card">
+            <ResourceForm
+              fields={fields}
+              row={row}
+              pluginId={pluginId}
+              busy={busy}
+              initial={formValues(fields, row, pluginId)}
+              onSave={async (values) => {
                 setBusy(true)
                 try {
                   const saveCall = pluginResourceTarget(
                     pluginId,
                     resource.endpoint,
                     'update',
-                    serialize(fields, values),
+                    values,
                   )
                   await rpc(saveCall.target, saveCall.input)
                   configurationChanged()
-                  message.success('已保存')
+                  notify('success', '已保存')
                   reload()
                   onChange?.()
                 } catch (e) {
-                  message.error(errorText(e))
+                  notify('error', errorText(e))
                 } finally {
                   setBusy(false)
                 }
               }}
             >
-              <Fields fields={fields} row={row} pluginId={pluginId} />
-              <Button type="primary" htmlType="submit" loading={busy}>
-                保存
+              <Button appearance="primary" type="submit" disabled={busy}>
+                {busy ? '正在保存…' : '保存'}
               </Button>
-            </Form>
+            </ResourceForm>
           </Card>
         )
       )}
@@ -428,6 +389,11 @@ function SingletonResource({
   )
 }
 
+const compactQuery = window.matchMedia('(max-width:767px)')
+function watchCompact(listener: () => void) {
+  compactQuery.addEventListener('change', listener)
+  return () => compactQuery.removeEventListener('change', listener)
+}
 function ResourceTable({
   resource,
   pluginId,
@@ -443,27 +409,13 @@ function ResourceTable({
   tabs?: ResourceTabsProps
   onChange: () => void
 }) {
-  const { message, modal } = App.useApp()
-  const screens = Grid.useBreakpoint()
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(12)
-  const [search, setSearch] = useState('')
-  const [query, setQuery] = useState('')
-  const [filterForm] = Form.useForm()
+  const { notify, prompt } = useFeedback()
+  const compact = useSyncExternalStore(watchCompact, () => compactQuery.matches)
+  const { page, setPage, search, onSearch, query, params, paging } = useListQuery(
+    !!resource.paginated,
+  )
   const [filterValues, setFilterValues] = useState<Row>({})
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setQuery(search)
-      setPage(1)
-    }, 250)
-    return () => clearTimeout(timer)
-  }, [search])
-  const listExtra: Record<string, any> = {}
-  if (resource.paginated) {
-    listExtra.limit = pageSize
-    listExtra.offset = (page - 1) * pageSize
-    listExtra.q = query
-  }
+  const listExtra: Row = { ...params }
   for (const field of resource.filters || []) {
     const value = filterValues[field.key]
     if (field.type === 'daterange') {
@@ -482,39 +434,29 @@ function ResourceTable({
   const groupEndpoint = resource.columns.find((field) => field.type === 'groups')?.optionsEndpoint
   const groupCall = groupEndpoint ? pluginResourceTarget(pluginId, groupEndpoint) : null
   const { data: groups } = useRpc<Row[]>(groupCall?.target || null, groupCall?.input)
-  const groupNames = new Map((groups || []).map((group) => [String(group.id), String(group.name)]))
+  const groupNames = useMemo(
+    () => new Map((groups || []).map((group) => [String(group.id), String(group.name)])),
+    [groups],
+  )
   const [editor, setEditor] = useState<{ row?: Row; action?: Action } | null>(null)
   const [busy, setBusy] = useState(false)
-  const [form] = Form.useForm()
   const fields = editor?.action?.fields || resource.fields || []
-  const allRows = Array.isArray(data) ? data : data?.items || []
-  const presentation = useResourcePresentation(resource, allRows, pluginId, reload)
-  const rows = presentation.rows.filter(
-    (row) =>
-      resource.paginated ||
-      !search ||
-      presentation
-        .searchRows(row)
-        .some((candidate) =>
-          resource.columns.some((column) =>
-            searchableText(column, candidate[column.key], groupNames)
-              .toLowerCase()
-              .includes(search.toLowerCase()),
-          ) ||
-          (Array.isArray(candidate.endpoints) &&
-            candidate.endpoints.some((ep: Row) =>
-              `${ep?.host ?? ''} ${ep?.port ?? ''} ${ep?.name ?? ''}`
-                .toLowerCase()
-                .includes(search.toLowerCase()),
-            )),
-        ),
+  const allRows = useMemo(() => (Array.isArray(data) ? data : data?.items || []), [data])
+  const presentation = resourceLayout(pluginId, resource, compact)
+  const customEditor = editor && !editor.action ? presentation.editor : undefined
+  const needle = resource.paginated ? '' : search.trim().toLowerCase()
+  const searching = !!needle
+  const index = useMemo(
+    () =>
+      searching ? searchIndex(resource.columns, allRows, groupNames, presentation.extraSearch) : [],
+    [searching, resource.columns, allRows, groupNames, presentation.extraSearch],
   )
-  const total = Array.isArray(data) ? rows.length : data?.total || 0
+  const rows = useMemo(
+    () => (needle ? allRows.filter((_, i) => index[i].includes(needle)) : allRows),
+    [needle, index, allRows],
+  )
+  const remoteTotal = resource.paginated && !Array.isArray(data) ? (data?.total ?? 0) : undefined
   function openEditor(row?: Row, action?: Action) {
-    if (!action && presentation.openEditor(row)) return
-    const fs = action?.fields || resource.fields || []
-    form.resetFields()
-    form.setFieldsValue(formValues(fs, action ? undefined : row))
     setEditor({ row, action })
   }
   function complete(result?: Row, changed = false) {
@@ -525,11 +467,10 @@ function ResourceTable({
     reload()
     onChange()
     setEditor(null)
-    if (changed) configurationChanged()
+    if (changed && presentation.refreshWorkspace) configurationChanged()
     if (result?.details)
-      modal.info({
+      prompt({
         title: result.title || '详情',
-        width: 800,
         content: (
           <div
             className="text-content"
@@ -538,25 +479,22 @@ function ResourceTable({
             {result.details}
           </div>
         ),
-        okText: '关闭',
+        accept: '关闭',
       })
     else if (result?.token)
-      modal.info({
+      prompt({
         title: '接入凭据',
-        width: 600,
         content: (
           <>
-            <Typography.Paragraph>{result.identifierLabel || '节点 ID'}</Typography.Paragraph>
-            <Typography.Paragraph copyable>
-              {String(result.identifier ?? result.nodeId)}
-            </Typography.Paragraph>
-            <Typography.Paragraph>接入令牌</Typography.Paragraph>
-            <Typography.Paragraph copyable>{result.token}</Typography.Paragraph>
+            <p>{result.identifierLabel || '节点 ID'}</p>
+            <CopyText value={String(result.identifier ?? result.nodeId)} />
+            <p>接入令牌</p>
+            <CopyText value={result.token} />
           </>
         ),
-        okText: '已保存',
+        accept: '已保存',
       })
-    else message.success(result?.message || '操作完成')
+    else notify('success', result?.message || '操作完成')
   }
   async function runAction(row: Row, action: Action, values: Row = {}) {
     const bind = Object.fromEntries(
@@ -573,7 +511,7 @@ function ResourceTable({
     try {
       complete(await rpc(call.target, call.input))
     } catch (e) {
-      message.error(errorText(e))
+      notify('error', errorText(e))
     } finally {
       setBusy(false)
     }
@@ -581,23 +519,17 @@ function ResourceTable({
   function action(row: Row, a: Action) {
     if (a.fields?.length) openEditor(row, a)
     else if (a.confirm)
-      modal.confirm({
+      prompt({
         title: a.label,
         content: a.confirm,
-        okText: '确定',
-        cancelText: '取消',
-        okButtonProps: { danger: a.danger },
-        onOk: () => runAction(row, a),
+        accept: '确定',
+        cancel: '取消',
+        danger: a.danger,
+        run: () => runAction(row, a),
       })
     else void runAction(row, a)
   }
-  async function submit() {
-    let values: Row
-    try {
-      values = serialize(fields, await form.validateFields())
-    } catch {
-      return
-    }
+  async function submit(values: Row) {
     if (editor?.action && editor.row) {
       await runAction(editor.row, editor.action, values)
       return
@@ -612,298 +544,148 @@ function ResourceTable({
       )
       complete(await rpc(call.target, call.input), true)
     } catch (e) {
-      message.error(errorText(e))
+      notify('error', errorText(e))
     } finally {
       setBusy(false)
     }
   }
   const hasActions = resource.editable || resource.deletable || resource.actions?.length
-  const toolbarControls = (
-    <Space size={8} wrap>
-      {resource.settings && (
-        <ResourceSettings settings={resource.settings} pluginId={pluginId} onSaved={reload} />
-      )}
-      {resource.columns.length > 0 && (
-        <>
-          <Input.Search
-            placeholder="搜索"
-            allowClear
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ width: 200 }}
-          />
-          <Button
-            icon={<ReloadOutlined />}
-            onClick={() => {
-              reload()
-              onChange()
-            }}
-          >
-            刷新
-          </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            disabled={!rows.length}
-            onClick={() => {
-              const result = presentation.exportRows(rows)
-              exportCSV(resource.title, result.columns, result.rows, groupNames)
-            }}
-          >
-            导出
-          </Button>
-        </>
-      )}
-      {resource.createLabel && (
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor()}>
-          {resource.createLabel}
-        </Button>
-      )}
-    </Space>
-  )
+  function commands(row: Row) {
+    const items: RowCommand[] = (resource.actions || [])
+      .filter(
+        (a) =>
+          !a.when ||
+          Object.entries(a.when).every(([key, values]) => values.includes(String(row[key]))),
+      )
+      .map((a) => ({
+        key: 'action/' + a.key,
+        label: a.label,
+        danger: a.danger,
+        run: () => action(row, a),
+      }))
+    if (resource.deletable)
+      items.push({
+        key: 'delete',
+        label: '删除',
+        danger: true,
+        run: () =>
+          prompt({
+            title: '删除' + resource.title + '记录？',
+            content: presentation.deleteMessage(row),
+            accept: '删除',
+            cancel: '取消',
+            danger: true,
+            run: async () => {
+              try {
+                const del = pluginResourceTarget(
+                  pluginId,
+                  resource.endpoint,
+                  'delete',
+                  resource.singleton ? undefined : { id: row.id },
+                )
+                await rpc(del.target, del.input)
+                if (rows.length === 1 && page > 1) setPage(page - 1)
+                complete(undefined, true)
+              } catch (e) {
+                notify('error', errorText(e))
+              }
+            },
+          }),
+      })
+    return <RowActions edit={resource.editable ? () => openEditor(row) : undefined} items={items} />
+  }
+  const editorTitle =
+    editor?.action?.label || (editor?.row ? '编辑' + resource.title : resource.createLabel)
+  const editorLayout = editor?.action ? '' : presentation.editorClass
   return (
     <section className="resource-section">
-      {pageTitle ? (
-        <div className="page-heading">
-          <div className="page-heading-title">
-            <h1>{pageTitle}</h1>
-            {metrics}
-          </div>
-          {toolbarControls}
-        </div>
-      ) : tabs ? (
-        <>
-          <Tabs
-            activeKey={tabs.activeKey}
-            onChange={tabs.onChange}
-            items={tabs.items}
-            tabBarExtraContent={screens.md ? toolbarControls : undefined}
-          />
-          {!screens.md && <div className="table-toolbar">{toolbarControls}</div>}
-        </>
-      ) : (
-        <div className="table-toolbar">
-          <div>{metrics}</div>
-          {toolbarControls}
-        </div>
-      )}
+      <ResourceBar
+        title={pageTitle}
+        metrics={metrics}
+        tabs={tabs}
+        refresh={() => {
+          reload()
+          onChange()
+        }}
+        actions={
+          resource.settings && (
+            <ResourceSettings settings={resource.settings} pluginId={pluginId} onSaved={reload} />
+          )
+        }
+        search={search}
+        remote={resource.paginated}
+        error={error}
+        placeholder={presentation.searchPlaceholder}
+        compact={compact}
+        onSearch={resource.columns.length ? onSearch : undefined}
+        onExport={
+          rows.length ? () => exportCSV(resource.title, resource.columns, rows, groupNames) : null
+        }
+        createLabel={resource.createLabel}
+        onCreate={() => openEditor()}
+      />
       {!!resource.filters?.length && (
-        <Form
-          form={filterForm}
-          layout="inline"
+        <ResourceForm
           className="resource-filters"
-          onValuesChange={(_, values) => {
-            setFilterValues(serialize(resource.filters!, values))
+          fields={resource.filters}
+          pluginId={pluginId}
+          onFilter={(values) => {
+            setFilterValues(values)
             setPage(1)
           }}
         >
-          <Fields fields={resource.filters} pluginId={pluginId} />
-          <Button
-            onClick={() => {
-              filterForm.resetFields()
-              setFilterValues({})
-              setPage(1)
-            }}
-          >
-            清空筛选
-          </Button>
-        </Form>
+          <Button type="reset">清空筛选</Button>
+        </ResourceForm>
       )}
-      {error && (
-        <Alert
-          type="error"
-          title={error}
-          showIcon
-          className="page-notice"
-          action={<Button onClick={reload}>重试</Button>}
-        />
-      )}
-      {resource.columns.length > 0 && (
-        <Table<Row>
-          rowKey="id"
-          loading={loading}
-          dataSource={rows}
-          size="small"
-          scroll={{ x: 'max-content' }}
-          pagination={{
-            current: resource.paginated ? page : undefined,
-            pageSize,
-            total: resource.paginated ? total : undefined,
-            onChange: (current, size) => {
-              setPage(current)
-              setPageSize(size)
-            },
-            showSizeChanger: true,
-            pageSizeOptions: [12, 30, 60],
-            showTotal: (total) => `共 ${total} 条`,
-          }}
-          locale={{
-            emptyText: (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={resource.empty || '暂无记录'}
+      {!!resource.columns.length && (
+        <ResourceList
+          title={resource.title}
+          columns={presentation.columns.map((field) => ({
+            key: field.key,
+            label: field.label,
+            render: (row: Row) => (
+              <Cell
+                pluginId={pluginId}
+                field={field}
+                value={row[field.key]}
+                row={row}
+                groupNames={groupNames}
               />
             ),
-          }}
-          columns={[
-            ...resource.columns.map((f) => ({
-              key: f.key,
-              dataIndex: f.key,
-              title: f.label,
-              render: (v: any, row: Row) =>
-                presentation.cell(
-                  f,
-                  row,
-                  <Cell field={f} value={v} row={row} groupNames={groupNames} />,
-                ),
-              sorter: resource.paginated
-                ? undefined
-                : (a: Row, b: Row) =>
-                    typeof a[f.key] === 'number'
-                      ? a[f.key] - b[f.key]
-                      : String(a[f.key] ?? '').localeCompare(String(b[f.key] ?? '')),
-            })),
-            ...(hasActions
-              ? [
-                  {
-                    key: 'actions',
-                    title: '操作',
-                    fixed: screens.md ? ('right' as const) : undefined,
-                    width: 104,
-                    render: (_: any, row: Row) => {
-                      const actions = (resource.actions || []).filter(
-                        (a) =>
-                          !a.when ||
-                          Object.entries(a.when).every(([key, values]) =>
-                            values.includes(String(row[key])),
-                          ),
-                      )
-                      const items: {
-                        key: string
-                        label: string
-                        danger?: boolean
-                        disabled?: boolean
-                      }[] = [
-                        ...(resource.editable ? [{ key: 'edit', label: '编辑' }] : []),
-                        ...actions.map((a) => ({ key: a.key, label: a.label, danger: a.danger })),
-                        ...(resource.deletable
-                          ? [
-                              {
-                                key: 'delete',
-                                label: '删除',
-                                danger: true,
-                                disabled: !presentation.canDelete(row),
-                              },
-                            ]
-                          : []),
-                      ]
-                      const runItem = (key: string) => {
-                        if (key === 'edit') openEditor(row)
-                        else if (key === 'delete')
-                          modal.confirm({
-                            title: `删除${resource.title}记录？`,
-                            content: '此操作无法撤销。',
-                            okText: '删除',
-                            cancelText: '取消',
-                            okButtonProps: { danger: true },
-                            onOk: async () => {
-                              try {
-                                const delCall = pluginResourceTarget(
-                                  pluginId,
-                                  resource.endpoint,
-                                  'delete',
-                                  resource.singleton ? undefined : { id: row.id },
-                                )
-                                await rpc(delCall.target, delCall.input)
-                                complete(undefined, true)
-                              } catch (e) {
-                                message.error(errorText(e))
-                              }
-                            },
-                          })
-                        else {
-                          const chosen = actions.find((a) => a.key === key)
-                          if (chosen) action(row, chosen)
-                        }
-                      }
-                      if (!items.length) return null
-                      if (items.length <= 2) {
-                        return (
-                          <Space size={4}>
-                            {items.map((item) => (
-                              <Button
-                                key={item.key}
-                                type="link"
-                                size="small"
-                                danger={item.danger}
-                                disabled={item.disabled}
-                                onClick={() => runItem(item.key)}
-                              >
-                                {item.label}
-                              </Button>
-                            ))}
-                          </Space>
-                        )
-                      }
-                      return (
-                        <Space size={4}>
-                          <Button
-                            type="link"
-                            size="small"
-                            danger={items[0].danger}
-                            disabled={items[0].disabled}
-                            onClick={() => runItem(items[0].key)}
-                          >
-                            {items[0].label}
-                          </Button>
-                          <Dropdown
-                            menu={{
-                              items: items.slice(1),
-                              onClick: ({ key }) => runItem(key),
-                            }}
-                            trigger={['click']}
-                          >
-                            <Button
-                              type="link"
-                              size="small"
-                              icon={<MoreOutlined />}
-                              aria-label="更多操作"
-                            >
-                              更多
-                            </Button>
-                          </Dropdown>
-                        </Space>
-                      )
-                    },
-                  },
-                ]
-              : []),
-          ]}
+          }))}
+          rows={rows}
+          loading={loading}
+          responsive={false}
+          sortable={!resource.paginated}
+          fit={presentation.fit}
+          paging={{ ...paging, remoteTotal }}
+          empty={needle || query ? '没有匹配的记录' : resource.empty || '暂无记录'}
+          commands={hasActions ? commands : undefined}
         />
       )}
-      {presentation.overlay}
-      <Modal
-        open={!!editor}
-        title={
-          editor?.action?.label || (editor?.row ? `编辑${resource.title}` : resource.createLabel)
-        }
-        onCancel={() => setEditor(null)}
-        onOk={submit}
-        confirmLoading={busy}
-        okText={editor?.action?.label || (editor?.row ? '保存' : resource.createLabel || '确定')}
-        cancelText="取消"
-        destroyOnHidden
-        width={
-          fields.some((field) => field.type === 'code')
-            ? 960
-            : fields.some((field) => field.type === 'periods' || field.type === 'fluxChannels')
-              ? 760
-              : 560
-        }
-      >
-        <Form form={form} layout="vertical" requiredMark="optional" className="editor-form">
-          <Fields fields={fields} row={editor?.row} pluginId={pluginId} />
-        </Form>
-      </Modal>
+      {customEditor && (
+        <OfficialEditor
+          kind={customEditor}
+          row={editor?.row}
+          pluginId={pluginId}
+          endpoint={resource.endpoint}
+          onClose={() => setEditor(null)}
+          onSaved={reload}
+        />
+      )}
+      <ResourceDrawer
+        open={!!editor && !customEditor}
+        busy={busy}
+        title={editorTitle}
+        confirm={editor?.action?.label || (editor?.row ? '保存' : resource.createLabel || '确定')}
+        layout={editorLayout}
+        fields={fields}
+        pluginId={pluginId}
+        row={editor?.row}
+        action={!!editor?.action}
+        onClose={() => setEditor(null)}
+        onSubmit={submit}
+      />
     </section>
   )
 }
@@ -923,41 +705,37 @@ export default function ResourcePage({
   const params = useParams()
   const pluginId = pluginOverride || params.pluginId
   const pageId = pageOverride || params.pageId
-  const location = useLocation()
-  const { me, plugins } = useSession()
+  const { pages } = useSession()
   const [tabState, setTabState] = useState({ scope: '', key: '' })
   const scope = `${pluginId}/${pageId}`
   const activeTab = tabState.scope === scope ? tabState.key : ''
   const setActiveTab = (key: string) => setTabState({ scope, key })
-  const selected = plugins.find((plugin) => plugin.id === pluginId && plugin.enabled)
-  const surface = location.pathname.startsWith('/user/') ? 'portal' : 'admin'
-  const page = selected?.pages.find(
-    (page) =>
-      page.id === pageId &&
-      page.roles.includes(me.role) &&
-      (!page.surface || page.surface === surface),
-  )
+  const page = pages.get(scope)
   const { data, loading, error, reload } = useRpc<View>(
     page && pluginId && pageId ? `${pluginId}/ui.get` : null,
     pageId ? { pageId } : undefined,
   )
   useBrandTitle(data?.title || page?.title || '功能未开放', !hideHeading)
   if (!page || !pluginId)
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="此功能暂未开放" />
-  if (loading)
+    return (
+      <div role="status" className="surface-empty">
+        此功能暂未开放
+      </div>
+    )
+  if (loading && !data)
     return (
       <div className="page-loading">
-        <Spin />
+        <Spinner />
       </div>
     )
   if (error || !data)
     return (
-      <Alert
-        type="error"
-        title={error || '页面不可用'}
-        showIcon
-        action={<Button onClick={reload}>重试</Button>}
-      />
+      <MessageBar intent="error">
+        <MessageBarBody>{error || '页面不可用'}</MessageBarBody>
+        <MessageBarActions>
+          <Button onClick={reload}>重试</Button>
+        </MessageBarActions>
+      </MessageBar>
     )
   const metricsNode = data.metrics?.length ? (
     <div className="metric-pills">
@@ -1008,7 +786,11 @@ export default function ResourcePage({
             {metricsNode}
           </div>
         )}
-        {data.notice && <Alert type="info" title={data.notice} showIcon className="page-notice" />}
+        {data.notice && (
+          <MessageBar intent="info" className="page-notice">
+            <MessageBarBody>{data.notice}</MessageBarBody>
+          </MessageBar>
+        )}
         {renderResource(
           data.resources[0],
           hideHeading || externalTabs ? undefined : data.title,
@@ -1036,7 +818,11 @@ export default function ResourcePage({
           {metricsNode}
         </div>
       )}
-      {data.notice && <Alert type="info" title={data.notice} showIcon className="page-notice" />}
+      {data.notice && (
+        <MessageBar intent="info" className="page-notice">
+          <MessageBarBody>{data.notice}</MessageBarBody>
+        </MessageBar>
+      )}
       {renderResource(currentResource, undefined, hideHeading ? metricsNode : undefined, tabs)}
     </>
   )

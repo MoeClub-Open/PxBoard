@@ -1,41 +1,18 @@
-import { Tag } from 'antd'
-import { useRpc } from '../api'
-import type { Row } from '../api'
-import { useSession } from '../context'
-
-export const date = (value?: string) =>
-  value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '长期有效'
-export const duration = (plan: Row) =>
-  plan.kind === 'reset'
-    ? '单次重置'
-    : plan.kind === 'traffic'
-      ? '流量加油包'
-      : plan.durationUnit === 'permanent'
-        ? '长期'
-        : `${plan.durationValue || 0} ${plan.durationUnit === 'month' ? '个月' : '天'}`
-const orderStates: Record<string, [string, string]> = {
+import { Badge, type BadgeProps } from '@fluentui/react-components'
+const orderStates: Record<string, [string, BadgeProps['color']]> = {
   pending: ['待支付', 'warning'],
-  paid: ['开通中', 'processing'],
+  paid: ['开通中', 'brand'],
   fulfilled: ['已完成', 'success'],
-  credited: ['已折抵', 'default'],
-  canceled: ['已取消', 'default'],
-  refunded: ['已退款', 'default'],
-  refunding: ['退款中', 'processing'],
+  credited: ['已折抵', 'subtle'],
+  canceled: ['已取消', 'subtle'],
+  refunded: ['已退款', 'subtle'],
+  refunding: ['退款中', 'brand'],
 }
 export function OrderStatus({ value }: { value: string }) {
   const status = orderStates[value]
-  return <Tag color={status?.[1]}>{status?.[0] || value}</Tag>
-}
-export function useWallet(enabled = true) {
-  const { me } = useSession()
-  const data = useRpc<Row[]>(enabled ? 'commerce/ledger.list' : null, { mine: true })
-  const rows = (data.data || []).filter((row) => row.userId === me.id)
-  return {
-    ...data,
-    rows,
-    balance: rows.reduce(
-      (sum, row) => (row.affectsBalance === false ? sum : sum + Number(row.amount || 0)),
-      0,
-    ),
-  }
+  return (
+    <Badge appearance="tint" color={status?.[1]}>
+      {status?.[0] || value}
+    </Badge>
+  )
 }

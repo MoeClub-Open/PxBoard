@@ -1,5 +1,5 @@
+import { Button, MessageBar, MessageBarBody, Spinner } from '@fluentui/react-components'
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Spin } from 'antd'
 import { Link, useNavigate } from 'react-router-dom'
 import { errorText, rpc, useRpc } from '../api'
 import type { User } from '../api'
@@ -41,16 +41,22 @@ export function NativeAuthorization({ user }: { user: User }) {
       </header>
       <main className="auth-form">
         {!id ? (
-          <Alert type="error" title="缺少授权请求，请从客户端重新登录" />
+          <MessageBar intent="error">
+            <MessageBarBody>缺少授权请求，请从客户端重新登录</MessageBarBody>
+          </MessageBar>
         ) : loading ? (
-          <Spin />
+          <Spinner />
         ) : error || failure ? (
-          <Alert type="error" title={error || failure} />
+          <MessageBar intent="error">
+            <MessageBarBody>{error || failure}</MessageBarBody>
+          </MessageBar>
         ) : approved || data?.approved ? (
           <>
-            <Alert type="success" title="授权完成，请返回客户端" />
+            <MessageBar intent="success">
+              <MessageBarBody>授权完成，请返回客户端</MessageBarBody>
+            </MessageBar>
             {returnLink && (
-              <Button type="primary" block href={returnLink} style={{ marginTop: 16 }}>
+              <Button as="a" appearance="primary" href={returnLink} style={{ marginTop: 16 }}>
                 返回 {data?.name}
               </Button>
             )}
@@ -59,7 +65,7 @@ export function NativeAuthorization({ user }: { user: User }) {
           <>
             <h1>登录 {data?.name}</h1>
             <p>{user.email}</p>
-            <Button type="primary" block loading={busy} onClick={approve}>
+            <Button appearance="primary" disabled={busy} onClick={approve}>
               允许客户端登录
             </Button>
           </>
@@ -74,7 +80,7 @@ export function NativeAuthorization({ user }: { user: User }) {
   )
 }
 
-export function BrowserAuthorization({ onLogin }: { onLogin: () => Promise<void> }) {
+export function BrowserAuthorization({ onLogin }: { onLogin: () => Promise<User> }) {
   const navigate = useNavigate()
   const started = useRef(false)
   const [error, setError] = useState('')
@@ -93,9 +99,13 @@ export function BrowserAuthorization({ onLogin }: { onLogin: () => Promise<void>
   return (
     <div className="full-loading">
       {error ? (
-        <Alert type="error" title={error} action={<Link to="/login">重新登录</Link>} />
+        <MessageBar intent="error">
+          <MessageBarBody>
+            {error} action={<Link to="/login">重新登录</Link>}
+          </MessageBarBody>
+        </MessageBar>
       ) : (
-        <Spin />
+        <Spinner />
       )}
     </div>
   )

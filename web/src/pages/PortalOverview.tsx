@@ -1,29 +1,44 @@
-import { Link } from 'react-router-dom'
-import { Alert, Button, Card, Empty, Progress, Space, Spin, Tag, Typography } from 'antd'
-import { ReloadOutlined } from '@ant-design/icons'
+import { useNavigate } from 'react-router-dom'
+import {
+  Badge,
+  Button,
+  Spinner,
+  Card,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  MessageBarTitle,
+  ProgressBar,
+} from '@fluentui/react-components'
+import { ArrowClockwise20Regular } from '@fluentui/react-icons'
 import { useCurrency } from '../currency'
 import { useRpc, type Row } from '../api'
 import { useSession } from '../context'
-import { date, useWallet } from './PortalShared'
+import { date, useWallet } from './portalData'
 import { PortalAnnouncements } from './PortalHelp'
 
-export default function PortalOverview({ business }: { business: boolean }) {
+export default function PortalOverview() {
   const { money } = useCurrency()
-  const { me, plugins } = useSession()
+  const { me, pages } = useSession()
+  const navigate = useNavigate()
+  const business = me.mode === 'business' && pages.has('commerce/plans')
+  const hasWallet = me.mode === 'business' && pages.has('commerce/wallet')
+  const redeem = pages.has('redeem/redeem')
+  const action = business ? (
+    <Button appearance="primary" onClick={() => navigate('/user/plans')}>
+      选购套餐
+    </Button>
+  ) : redeem ? (
+    <Button appearance="primary" onClick={() => navigate('/user/redeem')}>
+      兑换码
+    </Button>
+  ) : null
   const accounts = useRpc<Row[]>(
-    plugins.some((p) => p.id === 'access' && p.enabled) ? 'access/accounts.list' : null,
+    pages.has('access/accounts') ? 'access/accounts.list' : null,
     { mine: true },
     5,
   )
-  const redeem = plugins.some(
-    (p) =>
-      p.id === 'redeem' &&
-      p.enabled &&
-      p.pages.some(
-        (page) => page.id === 'redeem' && page.roles.includes('member') && page.surface !== 'admin',
-      ),
-  )
-  const wallet = useWallet(business)
+  const wallet = useWallet(hasWallet)
   const account = accounts.data?.find((row) => row.userId === me.id)
   const expired = account?.expiresAt && new Date(account.expiresAt).getTime() < Date.now()
   const exhausted =
@@ -45,24 +60,28 @@ export default function PortalOverview({ business }: { business: boolean }) {
     <>
       <div className="page-heading">
         <h1>我的服务</h1>
-        <Space>
-          {account && <Tag color={account.effective ? 'success' : 'warning'}>{state}</Tag>}
-          <Button icon={<ReloadOutlined />} onClick={accounts.reload}>
+        <div className="row-commands">
+          {account && (
+            <Badge appearance="tint" color={account.effective ? 'success' : 'warning'}>
+              {state}
+            </Badge>
+          )}
+          <Button appearance="subtle" icon={<ArrowClockwise20Regular />} onClick={accounts.reload}>
             刷新
           </Button>
-        </Space>
+        </div>
       </div>
       {accounts.error && (
-        <Alert
-          type="error"
-          title={accounts.error}
-          action={<Button onClick={accounts.reload}>重试</Button>}
-          className="portal-notice"
-        />
+        <MessageBar intent="error" className="portal-notice">
+          <MessageBarBody>{accounts.error}</MessageBarBody>
+          <MessageBarActions>
+            <Button onClick={accounts.reload}>重试</Button>
+          </MessageBarActions>
+        </MessageBar>
       )}
       {accounts.loading ? (
         <div className="page-loading">
-          <Spin />
+          <Spinner size="small" />
         </div>
       ) : accounts.error ? null : account ? (
         <>
@@ -79,7 +98,7 @@ export default function PortalOverview({ business }: { business: boolean }) {
                   : `${Math.max(0, quota - used).toLocaleString('zh-CN', { maximumFractionDigits: 2 })} GB`}
               </strong>
             </div>
-            {business && (
+            {hasWallet && (
               <div>
                 <span>账户余额</span>
                 <strong>
@@ -88,80 +107,56 @@ export default function PortalOverview({ business }: { business: boolean }) {
               </div>
             )}
           </div>
-          <Card
-            size="small"
-            title="本周期流量"
-            extra={
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          <Card className="section-card">
+            <div className="summary-panel-head">
+              <h2>本周期流量</h2>
+              <span className="muted" style={{ fontSize: 12 }}>
                 已使用 {used.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} GB
                 {!account.unlimited && ` / ${quota.toLocaleString()} GB`}
-              </Typography.Text>
-            }
-            className="section-card"
-          >
+              </span>
+            </div>
             {account.unlimited ? (
-              <Typography.Text type="secondary">当前套餐不限制流量额度</Typography.Text>
+              <span className="muted">当前套餐不限制流量额度</span>
             ) : (
-              <Progress
-                percent={quota > 0 ? Math.min(100, Math.round((used / quota) * 100)) : 100}
-                status={exhausted ? 'exception' : 'normal'}
+              <ProgressBar
+                aria-label="流量使用比例"
+                max={100}
+                value={quota > 0 ? Math.min(100, Math.round((used / quota) * 100)) : 100}
+                color={exhausted ? 'error' : 'brand'}
               />
             )}
           </Card>
           {!account.effective && (
-            <Alert
-              type="warning"
-              title={state}
-              description={
-                account.status === 'suspended'
+            <MessageBar className="portal-notice" intent="warning">
+              <MessageBarBody>
+                <MessageBarTitle>{state}</MessageBarTitle>
+                {account.status === 'suspended'
                   ? '请联系工作人员处理账户状态。'
                   : business
                     ? '购买或续费后，可在“我的订阅”获取连接。'
                     : redeem
                       ? '可使用兑换码获取访问权限，或联系管理员。'
-                      : '请联系管理员检查访问权限。'
-              }
-              className="portal-notice"
-              action={
-                business && account.status !== 'suspended' ? (
-                  <Link to="/user/plans">
-                    <Button>选购套餐</Button>
-                  </Link>
-                ) : !business && redeem && account.status !== 'suspended' ? (
-                  <Link to="/user/redeem">
-                    <Button>兑换码</Button>
-                  </Link>
-                ) : undefined
-              }
-            />
+                      : '请联系管理员检查访问权限。'}
+              </MessageBarBody>
+              {account.status !== 'suspended' && action && (
+                <MessageBarActions>{action}</MessageBarActions>
+              )}
+            </MessageBar>
           )}
         </>
       ) : (
         <div className="surface-empty">
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={
-              business
-                ? '还没有开通服务'
-                : redeem
-                  ? '输入兑换码后即可获取访问权限'
-                  : '尚未分配访问权限'
-            }
-          >
-            {business && (
-              <Link to="/user/plans">
-                <Button type="primary">选购套餐</Button>
-              </Link>
-            )}
-            {!business && redeem && (
-              <Link to="/user/redeem">
-                <Button type="primary">兑换码</Button>
-              </Link>
-            )}
-          </Empty>
+          <p>
+            {business
+              ? '还没有开通服务'
+              : redeem
+                ? '输入兑换码后即可获取访问权限'
+                : '尚未分配访问权限'}
+          </p>
+          {action}
         </div>
       )}
-      {plugins.some((p) => p.id === 'support' && p.enabled) && <PortalAnnouncements />}
+      {pages.has('support/content') && <PortalAnnouncements />}
     </>
   )
 }

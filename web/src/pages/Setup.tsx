@@ -1,6 +1,16 @@
+import { submitFields } from '../components/formSubmit'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Alert, Button, Form, Input, Radio } from 'antd'
+import {
+  Button,
+  Input,
+  Radio,
+  RadioGroup,
+  Field,
+  MessageBar,
+  MessageBarBody,
+} from '@fluentui/react-components'
+import { PasswordInput } from '../components/PasswordInput'
 import { errorText, rpc } from '../api'
 import { AppearanceButton } from '../appearance'
 import { Brand } from '../components/Brand'
@@ -8,12 +18,15 @@ import { useBrandTitle } from '../branding'
 
 export default function Setup({ onCreated }: { onCreated: () => Promise<void> }) {
   useBrandTitle('创建站点')
-  const [form] = Form.useForm()
   const [busy, setBusy] = useState(false)
   const [created, setCreated] = useState(false)
   const [error, setError] = useState('')
   const navigate = useNavigate()
   async function submit(values: Record<string, string>) {
+    if (!created && values.password !== values.confirmPassword) {
+      setError('两次密码不一致')
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -41,70 +54,51 @@ export default function Setup({ onCreated }: { onCreated: () => Promise<void> })
       </header>
       <main className="auth-form">
         <h1>{created ? '继续配置站点' : '创建站点'}</h1>
-        {error && <Alert type="error" title={error} showIcon className="page-notice" />}
-        <Form
-          form={form}
-          layout="vertical"
-          initialValues={{ mode: 'personal', siteName: 'PxBoard', name: '管理员' }}
-          requiredMark={false}
-          onFinish={submit}
-        >
-          <Form.Item name="mode" label="使用方式">
-            <Radio.Group
+        {error && (
+          <MessageBar intent="error" className="page-notice">
+            <MessageBarBody>{error}</MessageBarBody>
+          </MessageBar>
+        )}
+        <form className="editor-form" onSubmit={submitFields(submit)}>
+          <Field label="使用方式">
+            <RadioGroup
+              name="mode"
+              defaultValue="personal"
+              aria-label="使用方式"
+              layout="horizontal"
               disabled={created}
-              options={[
-                { value: 'personal', label: '自用' },
-                { value: 'business', label: '商业运营' },
-              ]}
-              optionType="button"
-            />
-          </Form.Item>
-          <Form.Item
-            name="siteName"
-            label="站点名称"
-            rules={[{ required: true, message: '请输入站点名称' }]}
-          >
-            <Input autoComplete="organization" disabled={created} />
-          </Form.Item>
-          <Form.Item name="name" label="管理员名称">
-            <Input autoComplete="name" disabled={created} />
-          </Form.Item>
-          <Form.Item
-            name="email"
-            label="管理员邮箱"
-            rules={[{ required: true, type: 'email', message: '请输入有效邮箱' }]}
-          >
-            <Input autoComplete="email" />
-          </Form.Item>
-          <Form.Item
-            name="password"
-            label="管理员密码"
-            rules={[{ required: true, min: 10, message: '密码至少 10 位' }]}
-          >
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>
-          {!created && (
-            <Form.Item
-              name="confirmPassword"
-              label="确认密码"
-              dependencies={['password']}
-              rules={[
-                { required: true, message: '请再次输入密码' },
-                ({ getFieldValue }) => ({
-                  validator: (_, value) =>
-                    value === getFieldValue('password')
-                      ? Promise.resolve()
-                      : Promise.reject(new Error('两次密码不一致')),
-                }),
-              ]}
             >
-              <Input.Password autoComplete="new-password" />
-            </Form.Item>
+              <Radio value="personal" label="自用" />
+              <Radio value="business" label="商业运营" />
+            </RadioGroup>
+          </Field>
+          <Field label="站点名称" required>
+            <Input
+              name="siteName"
+              defaultValue="PxBoard"
+              required
+              autoComplete="organization"
+              disabled={created}
+            />
+          </Field>
+          <Field label="管理员名称">
+            <Input name="name" defaultValue="管理员" autoComplete="name" disabled={created} />
+          </Field>
+          <Field label="管理员邮箱" required>
+            <Input name="email" type="email" required autoComplete="email" />
+          </Field>
+          <Field label="管理员密码" required>
+            <PasswordInput name="password" minLength={10} required autoComplete="new-password" />
+          </Field>
+          {!created && (
+            <Field label="确认密码" required>
+              <PasswordInput name="confirmPassword" required autoComplete="new-password" />
+            </Field>
           )}
-          <Button type="primary" htmlType="submit" loading={busy} block>
+          <Button type="submit" appearance="primary" disabled={busy}>
             {created ? '登录并继续' : '创建并继续'}
           </Button>
-        </Form>
+        </form>
       </main>
     </div>
   )
