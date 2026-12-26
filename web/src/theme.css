@@ -42,7 +42,7 @@ button.standalone-appearance {
   right: 20px;
   z-index: 30;
 }
-/* The web surface samples the page, never the OS wallpaper. Keep scrolling rows opaque. */
+/* Blur a shared surface behind the table so individual rows scroll without extra filters. */
 @supports (backdrop-filter: blur(1px)) and (background: color-mix(in srgb, white, transparent)) {
   @media screen and (forced-colors: none) and (not (prefers-reduced-transparency: reduce)) {
     :root {
@@ -52,8 +52,193 @@ button.standalone-appearance {
     :root[data-theme='dark'] {
       --px-mica: color-mix(in srgb, var(--px-primary) 8%, var(--px-bg));
     }
-    .workspace,
-    .auth-page {
+    /* Leave the background blank until the random image has decoded. */
+    :root[data-wallpaper] :is(.auth-page, .workspace, .storefront) {
+      isolation: isolate;
+      --veil: 34%;
+    }
+    /* The workspace veil and its surfaces stack. Use a lighter tint on both layers. */
+    :root[data-wallpaper] .workspace {
+      --panel-tint: 56%;
+      --chrome-tint: 50%;
+      --px-blur: blur(9px) saturate(120%);
+    }
+    :root[data-wallpaper][data-theme='dark'] .workspace {
+      --panel-tint: 48%;
+      --chrome-tint: 42%;
+    }
+    :root[data-wallpaper] .workspace .page-heading-title {
+      text-shadow:
+        0 1px 5px var(--px-bg),
+        0 0 14px var(--px-bg);
+    }
+    :root[data-wallpaper] .auth-page {
+      --veil: 14%;
+    }
+    :root[data-wallpaper] .storefront {
+      --veil: 35%;
+    }
+    :root[data-wallpaper] :is(.auth-page, .workspace, .storefront)::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background:
+        linear-gradient(color-mix(in srgb, var(--px-bg) var(--veil), transparent) 0 100%),
+        var(--px-wallpaper, none) center / cover no-repeat;
+    }
+    :root[data-wallpaper]
+      :is(
+        .auth-header,
+        .auth-form,
+        .storefront-hero,
+        .storefront-network,
+        .storefront-features,
+        .storefront-footer,
+        .summary-panel,
+        .settings-card,
+        .workspace .resource-bar,
+        .workspace .page-heading,
+        .workspace .resource-filters,
+        .resource-list,
+        .surface-empty
+      ) {
+      background-color: color-mix(in srgb, var(--px-surface) var(--panel-tint, 83%), transparent);
+      backdrop-filter: var(--px-blur);
+    }
+    :root[data-wallpaper] .workspace :is(.workspace-header, .desktop-sider, .metric-strip) {
+      background-color: color-mix(in srgb, var(--px-mica) var(--chrome-tint), transparent);
+      backdrop-filter: var(--px-blur);
+    }
+    /* Put the contrast layer behind a whole group, not behind each cell or button. */
+    :root[data-wallpaper] .workspace :is(.resource-bar, .page-heading, .resource-filters) {
+      border-radius: var(--borderRadiusXLarge);
+      padding: 12px clamp(12px, 1.4vw, 20px);
+      background-color: color-mix(in srgb, var(--px-surface) 66%, transparent);
+      box-shadow: var(--shadow2);
+    }
+    :root[data-wallpaper] .workspace .resource-bar:has(+ .resource-filters) {
+      margin-bottom: 0;
+      border-bottom-left-radius: 0;
+      border-bottom-right-radius: 0;
+      box-shadow: none;
+    }
+    :root[data-wallpaper] .workspace .resource-bar + .resource-filters {
+      border-top-left-radius: 0;
+      border-top-right-radius: 0;
+      padding-top: 4px;
+    }
+    :root[data-wallpaper]
+      .workspace
+      .desktop-sider
+      .fui-NavItem:is([aria-current='page'], [aria-selected='true']) {
+      background: color-mix(in srgb, var(--px-primary) 21%, transparent);
+      font-weight: 600;
+    }
+    :root[data-wallpaper] .workspace .desktop-sider .fui-NavItem:hover {
+      background: color-mix(in srgb, var(--px-text) 10%, transparent);
+    }
+    :root[data-wallpaper]
+      .workspace
+      :is(
+        .settings-card,
+        .resource-filters,
+        .resource-tools,
+        .resource-pages,
+        .mobile-sort,
+        .workspace-header
+      )
+      :is(
+        .fui-Input,
+        .fui-Select,
+        .fui-Select select,
+        .fui-SearchBox,
+        .fui-Combobox,
+        .fui-Textarea,
+        .fui-SpinButton
+      ) {
+      background-color: color-mix(in srgb, var(--px-surface) 42%, transparent);
+    }
+    :root[data-wallpaper] .workspace select option {
+      background: var(--px-surface);
+      color: var(--px-text);
+    }
+    :root[data-wallpaper] .workspace .resource-scroll tr .command-column {
+      background: transparent;
+    }
+    /* The last column only needs a shield when cells can slide underneath it. */
+    @media (min-width: 641px) {
+      :root[data-wallpaper] .workspace .resource-scroll.has-overflow tr .command-column {
+        background: color-mix(in srgb, var(--px-surface) 92%, transparent);
+        border-inline-start: 1px solid var(--colorNeutralStroke2);
+      }
+    }
+    :root[data-wallpaper]
+      .workspace
+      :is(.resource-bar, .settings-card, .page-heading)
+      :is(.fui-Tab__content, .fui-Label, .fui-Tab__icon),
+    :root[data-wallpaper] .workspace .metric-pill > span {
+      color: var(--px-text);
+    }
+    :root[data-wallpaper] .workspace .resource-list .fui-Link {
+      color: color-mix(in srgb, var(--px-primary-text) 52%, var(--px-text));
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    :root[data-wallpaper] .workspace .resource-filters .fui-Button {
+      background-color: color-mix(in srgb, var(--px-surface) 44%, transparent);
+    }
+    :root[data-wallpaper] .metric-strip > div {
+      background: transparent;
+    }
+    :root[data-wallpaper] .workspace :is(.muted, .metric-strip > div > span, .resource-pages) {
+      color: color-mix(in srgb, var(--px-text) 78%, var(--px-secondary));
+    }
+    :root[data-wallpaper] .resource-scroll tbody tr:hover {
+      background-color: color-mix(in srgb, var(--px-text) 9%, transparent);
+    }
+    :root[data-wallpaper] :is(.auth-header, .auth-form, .storefront-hero, .storefront-network) {
+      border: 1px solid color-mix(in srgb, var(--px-surface) 60%, transparent);
+      border-radius: 18px;
+      box-shadow: 0 12px 44px rgb(12 20 52 / 14%);
+    }
+    :root[data-wallpaper] .auth-header {
+      padding: 6px 12px;
+    }
+    :root[data-wallpaper] :is(.storefront-hero, .storefront-network) {
+      padding: clamp(20px, 3vw, 36px);
+    }
+    :root[data-wallpaper] .storefront-hero {
+      max-width: 490px;
+    }
+    :root[data-wallpaper] .storefront-hero-grid:not(.has-routes) {
+      min-height: 65dvh;
+    }
+    @media (min-width: 960px) {
+      :root[data-wallpaper] .auth-form {
+        margin-inline: max(4vw, calc(50% - 560px)) auto;
+        padding: 32px;
+      }
+      :root[data-wallpaper]
+        :is(.auth-page, .storefront:has(.storefront-hero-grid:not(.has-routes)))::before {
+        background-position:
+          50%,
+          32% 45%;
+      }
+    }
+    @media (max-width: 760px) {
+      :root[data-wallpaper] .auth-page::before {
+        background-position:
+          50%,
+          50% 10%;
+      }
+      :root[data-wallpaper] .auth-form {
+        margin-block: auto 5dvh;
+      }
+    }
+    :root:not([data-wallpaper]) .workspace,
+    :root:not([data-wallpaper]) .auth-page {
       background-image:
         radial-gradient(
           ellipse 70% 80% at 0% 0%,
